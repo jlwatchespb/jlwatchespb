@@ -71,7 +71,7 @@ export function DateField({ label, hint, error, required, className = '', ...pro
   );
 }
 
-/** Dinheiro: guarda o texto digitado; quem usa converte com parseMoneyInput. */
+/** Dinheiro: guarda o texto digitado; quem usa converte com parseMoneyInput. `symbol` troca o R$ (ex.: ¥). */
 export function MoneyField({
   label,
   value,
@@ -82,6 +82,7 @@ export function MoneyField({
   autoFocus,
   placeholder = '0',
   name,
+  symbol = 'R$',
 }: {
   label: string;
   value: string;
@@ -92,13 +93,14 @@ export function MoneyField({
   autoFocus?: boolean;
   placeholder?: string;
   name?: string;
+  symbol?: string;
 }) {
   const id = useId();
   return (
     <Field label={label} hint={hint} error={error} required={required} id={id}>
       <div className="relative">
         <span aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-base font-semibold text-slate-400">
-          R$
+          {symbol}
         </span>
         <input
           id={id}

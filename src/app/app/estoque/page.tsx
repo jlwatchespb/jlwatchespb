@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Plus } from 'lucide-react';
+import { Plane, Plus } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { listStock } from '@/lib/domain/app-data';
 import { formatBRL } from '@/lib/format';
@@ -23,9 +23,14 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         back="/app"
         subtitle={items.length > 0 ? `${inStock.length} em estoque · ${formatBRL(totalCost)} em mercadoria` : undefined}
         action={
-          <ButtonLink href="/app/estoque/novo" size="sm">
-            <Plus className="h-5 w-5" aria-hidden /> Nova
-          </ButtonLink>
+          <div className="flex gap-2">
+            <ButtonLink href="/app/compras" size="sm" variant="secondary">
+              <Plane className="h-5 w-5" aria-hidden /> Compras
+            </ButtonLink>
+            <ButtonLink href="/app/estoque/novo" size="sm">
+              <Plus className="h-5 w-5" aria-hidden /> Nova
+            </ButtonLink>
+          </div>
         }
       />
       {items.length === 0 ? (

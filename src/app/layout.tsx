@@ -42,7 +42,10 @@ export default function RootLayout({
       lang="pt-BR"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#0a0a0a] text-slate-100">{children}</body>
+      {/* Extensões do navegador (ex.: ColorZilla) acrescentam atributos ao body antes do React. */}
+      <body suppressHydrationWarning className="min-h-full flex flex-col bg-[#0a0a0a] text-slate-100">
+        {children}
+      </body>
     </html>
   );
 }

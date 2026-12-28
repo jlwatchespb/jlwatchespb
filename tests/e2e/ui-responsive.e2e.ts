@@ -131,6 +131,8 @@ const ROUTES = () => [
   '/app/pendencias',
   `/app/receber?cliente=${ids.carlos}`,
   '/app/negocios',
+  '/app/compras',
+  '/app/compras/nova',
   '/app/conta',
   '/app/usuarios',
   `/app/clientes/${ids.avulso}`,
@@ -390,6 +392,57 @@ test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; cust
   await page.getByLabel('Valor de compra').fill('180');
   await page.getByRole('button', { name: 'Salvar custo' }).click();
   await page.getByText('Custo salvo. Lucro da venda: R$ 120.').waitFor({ timeout: 15000 });
+  await ctx.close();
+});
+
+test('Compras: pedido com dois relógios → concluído → entrada no estoque com o custo certo → pedido travado', async () => {
+  const ctx = await authedContext(390);
+  const page = await ctx.newPage();
+  await open(page, '/app/compras/nova');
+  await page.getByLabel('Origem').fill('RukaEnvia');
+  await page.getByLabel('Cotação do iene no dia').fill('0,035');
+  await page.getByLabel('Marca').fill('Seiko');
+  await page.getByLabel('Modelo').fill('SBTR021 Crono');
+  await page.getByLabel('Cor').fill('Couro preto');
+  await page.getByLabel('Valor do relógio').fill('24.035');
+  await page.getByLabel('Frete').fill('1.370');
+  await page.getByLabel('Taxa de serviço em').selectOption('fixed');
+  await page.getByLabel('Taxa de serviço', { exact: true }).fill('2.500');
+  await page.getByLabel('Taxa de importação').fill('149,84');
+  await page.getByLabel('Valor de venda').fill('2.500');
+  await page.getByRole('button', { name: 'Adicionar pessoa' }).click();
+  await page.getByLabel('Pessoa 1', { exact: true }).fill('Sócio Teste');
+  await page.getByText('R$ 1.126,52').first().waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-form.png'), fullPage: true });
+
+  await page.getByRole('button', { name: 'Adicionar relógio' }).click();
+  assert.strictEqual(await page.getByLabel('Frete').inputValue(), '1.370', 'repete as taxas do relógio anterior');
+  await page.getByRole('button', { name: 'Salvar pedido' }).click();
+  await page.getByText('Relógio 2: informe marca e modelo.').waitFor();
+  await page.getByLabel('Modelo').fill('SBTR015 Crono');
+  await page.getByLabel('Valor do relógio').fill('20.900');
+  await page.getByLabel('Taxa de serviço em').selectOption('percent');
+  await page.getByLabel('Taxa de serviço (%)').fill('15');
+  await page.getByLabel('Valor de venda').fill('2.600');
+  await page.getByRole('button', { name: 'Salvar pedido' }).click();
+  await page.waitForURL((url) => /^\/app\/compras\/[0-9a-f-]{36}$/.test(url.pathname), { timeout: 15000 });
+  await page.getByRole('heading', { name: 'Relógios' }).waitFor();
+  assert.strictEqual(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'entrada só depois de concluído');
+
+  await page.getByRole('radio', { name: 'Concluído' }).click();
+  await page.getByRole('button', { name: 'Dar entrada no estoque' }).click();
+  await page.getByText('2 relógios').first().waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-concluida.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Confirmar entrada' }).click();
+  await page.getByText('Entrada no estoque feita.').waitFor({ timeout: 15000 });
+  assert.strictEqual(await page.getByRole('link', { name: 'Editar pedido' }).count(), 0);
+  await page.getByRole('link', { name: 'Ver no estoque' }).first().click();
+  await page.getByText(/Importado no/).waitFor({ timeout: 15000 });
+  for (const text of ['R$ 841,23', 'R$ 87,50', 'R$ 47,95', 'R$ 149,84', 'R$ 1.126,52']) assert.ok(await page.getByText(text).first().isVisible(), text);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-item.png'), fullPage: true });
+  await open(page, '/app/compras');
+  await page.getByText('No estoque').waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-lista.png') });
   await ctx.close();
 });
 

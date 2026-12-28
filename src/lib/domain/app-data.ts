@@ -436,6 +436,7 @@ export interface ItemDetail {
   item: StockItemView;
   costs: Array<{ id: string; category: string; description: string; amount: number; costDate: string }>;
   origin: { dealId: string; customerId: string; customerName: string; date: string } | null;
+  purchase: { id: string; number: number; date: string } | null;
   sale: { dealId: string; customerId: string; customerName: string; date: string; value: number } | null;
 }
 
@@ -444,15 +445,17 @@ export async function getItemDetail(supabase: SupabaseClient, itemId: string): P
   if (!data) return null;
   const row = data as unknown as ItemRow;
 
-  const [costs, movements, photos] = await Promise.all([
+  const [costs, movements, photos, purchaseRow] = await Promise.all([
     supabase.from('item_costs').select('id, category, description, amount, cost_date').eq('item_id', itemId).order('created_at'),
     supabase.from('deal_items').select('direction, evaluated_value, deals(id, deal_date, customer_id, customers(name))').eq('item_id', itemId),
     signedPhotoUrls(supabase, row.photo_url ? [row.photo_url] : []),
+    supabase.from('items').select('purchase_items(purchases(id, number, received_on))').eq('id', itemId).maybeSingle(),
   ]);
 
   type Movement = { direction: string; evaluated_value: number; deals: { id: string; deal_date: string; customer_id: string; customers: { name: string } | null } | null };
   const moves = (movements.data ?? []) as unknown as Movement[];
   const inMove = moves.find((m) => m.direction === 'IN' && m.deals);
+  const purchase = (purchaseRow.data as unknown as { purchase_items: { purchases: { id: string; number: number; received_on: string } | null } | null } | null)?.purchase_items?.purchases;
   const outMove = moves.find((m) => m.direction === 'OUT' && m.deals);
 
   return {
@@ -461,6 +464,7 @@ export async function getItemDetail(supabase: SupabaseClient, itemId: string): P
     origin: inMove?.deals
       ? { dealId: inMove.deals.id, customerId: inMove.deals.customer_id, customerName: inMove.deals.customers?.name ?? '', date: inMove.deals.deal_date }
       : null,
+    purchase: purchase ? { id: purchase.id, number: purchase.number, date: purchase.received_on } : null,
     sale: outMove?.deals
       ? { dealId: outMove.deals.id, customerId: outMove.deals.customer_id, customerName: outMove.deals.customers?.name ?? '', date: outMove.deals.deal_date, value: n(outMove.evaluated_value) }
       : null,

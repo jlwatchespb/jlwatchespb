@@ -42,3 +42,6 @@ Thumbs.db
 
 /.vercel/
 __pycache__/
+
+# Planilhas da loja (dados internos; o repositório é público)
+docs/*.xlsx

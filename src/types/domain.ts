@@ -44,6 +44,7 @@ export type ItemCostCategory =
   | 'transporte'
   | 'documentacao'
   | 'servico'
+  | 'importacao'
   | 'outros';
 
 export interface ItemCost {

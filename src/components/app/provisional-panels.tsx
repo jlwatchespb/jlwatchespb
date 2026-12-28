@@ -163,7 +163,8 @@ export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name
 }
 
 /** Custo que faltou numa venda: "quanto você pagou nela?" → o lucro passa a contar. */
-export function CostPendingPanel({ itemId, name }: { itemId: string; name: string }) {
+/** Fica montado mesmo sem pendência: assim a confirmação do lucro sobrevive à atualização da tela. */
+export function CostPendingPanel({ itemId, name, needed }: { itemId: string; name: string; needed: boolean }) {
   const router = useRouter();
   const [cost, setCost] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -181,6 +182,7 @@ export function CostPendingPanel({ itemId, name }: { itemId: string; name: strin
     });
 
   if (done) return <Alert tone="success">{done}</Alert>;
+  if (!needed) return null;
   return (
     <Frame title="Falta o custo" text={`Quanto você pagou nessa mercadoria (${name})? Sem isso o lucro da venda não entra no "Ganhei este mês".`}>
       <MoneyField label="Valor de compra" value={cost} onChange={setCost} />

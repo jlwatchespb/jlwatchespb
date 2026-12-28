@@ -55,7 +55,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
         }
       />
 
-      {item.costPending ? <CostPendingPanel itemId={item.id} name={item.name} /> : null}
+      <CostPendingPanel itemId={item.id} name={item.name} needed={item.costPending} />
       {item.isProvisional ? <ProvisionalItemPanel item={{ id: item.id, name: item.name }} stock={stock} /> : null}
 
       <div className="flex gap-4">
@@ -84,6 +84,11 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       {detail.origin ? (
         <p className="mt-4 text-base text-slate-300">
           Recebido em troca de <Link className="text-emerald-300 underline underline-offset-4" href={`/app/clientes/${detail.origin.customerId}`}>{detail.origin.customerName}</Link> em {formatDate(detail.origin.date)}.
+        </p>
+      ) : null}
+      {detail.purchase ? (
+        <p className="mt-4 text-base text-slate-300">
+          Importado no <Link className="text-emerald-300 underline underline-offset-4" href={`/app/compras/${detail.purchase.id}`}>pedido {detail.purchase.number}</Link>, recebido em {formatDate(detail.purchase.date)}.
         </p>
       ) : null}
       {detail.sale ? (

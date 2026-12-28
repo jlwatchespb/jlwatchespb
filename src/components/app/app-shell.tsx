@@ -14,6 +14,7 @@ const DESKTOP_LINKS = [
   { href: '/app', label: 'Início' },
   { href: '/app/clientes', label: 'Clientes' },
   { href: '/app/estoque', label: 'Estoque' },
+  { href: '/app/compras', label: 'Compras' },
   { href: '/app/negocios', label: 'Negócios' },
   { href: '/app/emprestimos', label: 'Empréstimos' },
   { href: '/app/usuarios', label: 'Usuários' },
@@ -110,7 +111,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
               <span className="text-[11px] font-bold leading-none">Falar</span>
             </button>
           </div>
-          <NavItem href="/app/estoque" label="Estoque" active={isActive(pathname, '/app/estoque')} icon={<Package className="h-6 w-6" aria-hidden />} />
+          <NavItem href="/app/estoque" label="Estoque" active={isActive(pathname, '/app/estoque') || isActive(pathname, '/app/compras')} icon={<Package className="h-6 w-6" aria-hidden />} />
           <NavItem href="/app/conta" label="Conta" active={isActive(pathname, '/app/conta') || isActive(pathname, '/app/usuarios')} icon={<UserRound className="h-6 w-6" aria-hidden />} />
         </div>
       </nav>

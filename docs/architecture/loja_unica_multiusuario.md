@@ -24,4 +24,4 @@ Os relatórios e planos anteriores nesta pasta descrevem a versão multi-tenant 
 ## Testes
 
 As suítes E2E dividem os dados da loja: rode uma por vez. Elas se recusam a rodar em banco com usuário real.
-Depois que a loja estiver em uso, use um banco separado (`supabase start`).
+A loja já está em uso: teste só em banco separado (`supabase start`), com as variáveis apontando para ele.

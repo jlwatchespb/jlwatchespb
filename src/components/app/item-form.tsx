@@ -15,6 +15,7 @@ import { MoneyField, SelectField, TextAreaField, TextField } from '@/components/
 
 const CATEGORIES = [
   { value: '', label: 'Escolha (opcional)' },
+  { value: 'relogio', label: 'Relógio' },
   { value: 'celular', label: 'Celular / eletrônico pequeno' },
   { value: 'moto', label: 'Moto' },
   { value: 'carro', label: 'Carro' },
@@ -88,7 +89,7 @@ export function ItemForm({ initial = {}, returnTo }: { initial?: ItemFormInitial
   const cat = form.category;
   const showImei = cat === 'celular';
   const showPlate = cat === 'moto' || cat === 'carro';
-  const showSerial = cat === 'celular' || cat === 'eletronico' || cat === 'maquina' || cat === 'peca';
+  const showSerial = cat === 'relogio' || cat === 'celular' || cat === 'eletronico' || cat === 'maquina' || cat === 'peca';
   const showAll = !cat || cat === 'outro';
 
   const acquisition = parseMoneyInput(cost);
@@ -172,12 +173,12 @@ export function ItemForm({ initial = {}, returnTo }: { initial?: ItemFormInitial
         void submit();
       }}
     >
-      <TextField label="Nome / descrição" required value={form.name} onChange={set('name')} placeholder="iPhone 13 128GB Preto" autoComplete="off" autoFocus={!editing} />
+      <TextField label="Nome / descrição" required value={form.name} onChange={set('name')} placeholder="Seiko SBTR021 Crono" autoComplete="off" autoFocus={!editing} />
       <SelectField label="Categoria" value={form.category} onChange={set('category')} options={CATEGORIES} />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Marca" value={form.brand} onChange={set('brand')} autoComplete="off" placeholder={showPlate ? 'Honda' : 'Apple'} />
-        <TextField label="Modelo" value={form.model} onChange={set('model')} autoComplete="off" placeholder={showPlate ? 'XRE 300' : '13'} />
+        <TextField label="Marca" value={form.brand} onChange={set('brand')} autoComplete="off" placeholder={showPlate ? 'Honda' : 'Seiko'} />
+        <TextField label="Modelo" value={form.model} onChange={set('model')} autoComplete="off" placeholder={showPlate ? 'XRE 300' : 'SBTR021 Crono'} />
         {showImei || showAll ? <TextField label="IMEI" inputMode="numeric" value={form.imei} onChange={set('imei')} autoComplete="off" hint="15 dígitos (*#06#)" /> : null}
         {showSerial || showAll ? <TextField label="Número de série" value={form.serialNumber} onChange={set('serialNumber')} autoComplete="off" /> : null}
         {showPlate || showAll ? <TextField label="Placa" value={form.plate} onChange={set('plate')} autoComplete="off" placeholder="ABC1D23" /> : null}

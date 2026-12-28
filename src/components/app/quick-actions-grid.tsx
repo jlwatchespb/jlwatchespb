@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { ArrowLeftRight, Banknote, HandCoins, PackagePlus, ShoppingBag, UserPlus } from 'lucide-react';
+import { ArrowLeftRight, Banknote, HandCoins, PackagePlus, Plane, ShoppingBag, UserPlus } from 'lucide-react';
 
 const toneClass = {
   emerald: 'bg-emerald-500/15 text-emerald-300',
@@ -26,6 +26,16 @@ export function QuickActionsGrid() {
   return (
     <div className="grid max-w-4xl grid-cols-3 gap-2 sm:gap-3">
       {quickActions.map((action) => <QuickActionCard key={action.href} {...action} />)}
+      <Link
+        href="/app/compras"
+        className="col-span-3 flex min-h-14 touch-manipulation items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-colors hover:border-emerald-400/35 hover:bg-slate-900 active:bg-slate-800 sm:p-3"
+      >
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneClass.sky}`}><Plane className="h-5 w-5" aria-hidden /></span>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-white">Compras</span>
+          <span className="block text-xs text-slate-400">Importações, custos e entrada no estoque</span>
+        </span>
+      </Link>
     </div>
   );
 }

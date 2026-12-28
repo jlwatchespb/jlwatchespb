@@ -29,6 +29,7 @@ export const COST_CATEGORIES: Array<{ value: string; label: string }> = [
   { value: 'pecas', label: 'Peça' },
   { value: 'documentacao', label: 'Documentação' },
   { value: 'servico', label: 'Serviço' },
+  { value: 'importacao', label: 'Importação' },
   { value: 'estetica', label: 'Estética' },
   { value: 'outros', label: 'Outro' },
 ];
