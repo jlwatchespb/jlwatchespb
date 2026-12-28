@@ -6,8 +6,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, HelpCircle, Info, Keyboard, Mic, RotateCcw, Square, TriangleAlert, X } from 'lucide-react';
-import type { AssistantResponse } from '@/lib/api/assistant-response';
-import { assistantView, AssistantView, isBusyPhase, PHASE_LABEL, VoicePhase } from '@/lib/voice/assistant-view';
+import type { AssistantAction, AssistantResponse } from '@/lib/api/assistant-response';
+import { assistantView, AssistantView, dispatchAssistantAction, isBusyPhase, PHASE_LABEL, VoicePhase } from '@/lib/voice/assistant-view';
 import { useRecorder } from './use-recorder';
 import { Button, Spinner } from '@/components/ui/button';
 
@@ -150,9 +150,9 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
 
   const recorder = useRecorder(sendAudio);
 
-  const startRecording = useCallback(async () => {
+  const startRecording = useCallback(async (keepView = false) => {
     setMicMessage(null);
-    setView(null);
+    if (!keepView) setView(null);
     setTranscript('');
     const error = await recorder.start();
     if (error) {
@@ -167,6 +167,18 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     }
     setPhase('recording');
   }, [recorder]);
+
+  const handleChoice = useCallback((choice: AssistantAction) => {
+    dispatchAssistantAction(choice, {
+      submitAnswer: (value) => { void sendText(value, 'executing'); },
+      voiceReply: (prompt) => {
+        setView((current) => current ? { ...current, message: prompt, choices: [] } : current);
+        setTextMode(false);
+        micButtonRef.current?.focus();
+        void startRecording(true);
+      },
+    });
+  }, [sendText, startRecording]);
 
   const toggleRecording = useCallback(async () => {
     if (recorder.recording) {
@@ -266,7 +278,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
             ) : null}
 
             <div aria-live="polite" className="space-y-3">
-              {view ? <ResponseCard view={view} onChoice={(say) => sendText(say, 'executing')} onUndo={undo} onRetry={() => lastSent && sendText(lastSent.value)} onClose={close} /> : null}
+              {view ? <ResponseCard view={view} onChoice={handleChoice} onUndo={undo} onRetry={() => lastSent && sendText(lastSent.value)} onClose={close} /> : null}
             </div>
 
             {micMessage ? <p className="mt-3 rounded-xl bg-amber-500/10 px-4 py-3 text-base text-amber-100">{micMessage}</p> : null}
@@ -355,7 +367,7 @@ function ResponseCard({
   onClose,
 }: {
   view: AssistantView;
-  onChoice: (say: string) => void;
+  onChoice: (choice: AssistantAction) => void;
   onUndo: (operationId: string) => void;
   onRetry: () => void;
   onClose: () => void;
@@ -376,9 +388,9 @@ function ResponseCard({
       <p className="mt-2 text-base leading-relaxed text-slate-100">{view.message}</p>
 
       {view.choices.length > 0 ? (
-        <div className="mt-3 grid gap-2">
+        <div className={`mt-3 grid gap-2 ${view.interactionType === 'binary' ? 'grid-cols-2' : ''}`}>
           {view.choices.map((c) => (
-            <Button key={c.say} variant="secondary" className="w-full justify-start text-left" onClick={() => onChoice(c.say)}>
+            <Button key={`${c.action}:${c.label}`} variant="secondary" className="min-h-11 w-full justify-start text-left" aria-label={c.label} onClick={() => onChoice(c)}>
               <span>{c.label}</span>
               {c.detail ? <span className="ml-auto text-sm font-normal text-slate-400">{c.detail}</span> : null}
             </Button>

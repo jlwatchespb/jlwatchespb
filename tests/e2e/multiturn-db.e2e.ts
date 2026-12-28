@@ -267,4 +267,75 @@ test('Pagamento acima do saldo pergunta antes e não grava', async () => {
   assert.strictEqual(await countRows('payments'), paymentsBefore);
 });
 
+for (const answer of ['sim', 'não'] as const) {
+  test(`Empréstimo em quatro turnos preserva primeira data e conclui após ${answer}`, async () => {
+    const borrower = await createTestUser(answer === 'sim' ? 'schedule-yes' : 'schedule-no');
+    const now = new Date('2026-09-29T12:00:00Z');
+    const speak = (text: string) => runVoicePipeline(text, {
+      supabase: borrower.client, userId: borrower.id, now,
+      interpret: (speech, context) => interpretVoiceCommandWithLLM(speech, context, { mode: 'rules_only', now }),
+    });
+    const first = await speak('Emprestei cinco mil pro João em dez parcelas de quinhentos sem juros.');
+    assert.strictEqual(first.assistant.status, 'needs_input', first.humanResponse);
+    assert.strictEqual(first.humanResponse, 'Qual o vencimento das 10 parcelas?');
+    const second = await speak('A primeira parcela vence dia 29 do 10.');
+    assert.strictEqual(second.assistant.status, 'needs_input', second.humanResponse);
+    if (second.assistant.status === 'needs_input') {
+      assert.strictEqual(second.assistant.message, 'As próximas ficam todo dia 29 de cada mês?');
+      assert.strictEqual(second.assistant.interaction?.type, 'binary');
+      assert.deepStrictEqual(second.assistant.interaction?.type === 'binary' ? second.assistant.interaction.actions.map((a) => a.action) : [],
+        ['submit_answer', 'voice_reply']);
+    }
+    const saved = await one(borrower.client.from('conversation_context').select('pending_confirmation').eq('user_id', borrower.id).single());
+    const pending = saved.pending_confirmation as { originalTranscript: string; field: string; draft: {
+      amount: number; interestType: string; installmentsCount: number; firstDueDate: string; explicitDueDates: string[];
+    } };
+    assert.match(pending.originalTranscript, /Emprestei cinco mil/);
+    assert.strictEqual(pending.field, 'installment_schedule');
+    assert.deepStrictEqual([pending.draft.amount, pending.draft.interestType, pending.draft.installmentsCount,
+      pending.draft.firstDueDate, pending.draft.explicitDueDates], [5000, 'none', 10, '2026-10-29', ['2026-10-29']]);
+    let final = await speak(answer);
+    if (answer === 'não') {
+      assert.strictEqual(final.assistant.status, 'needs_input');
+      assert.strictEqual(final.humanResponse, 'Beleza. Como ficam as próximas parcelas?');
+      final = await speak('a cada 15 dias');
+    }
+    assert.strictEqual(final.executionStatus, 'executed', final.humanResponse);
+    const loans = await one(borrower.client.from('loan_contracts').select('id, principal_amount, customer_id').eq('user_id', borrower.id));
+    assert.strictEqual(loans.length, 1);
+    assert.strictEqual(Number(loans[0].principal_amount), 5000);
+    const rec = await one(borrower.client.from('receivables').select('id').eq('loan_contract_id', loans[0].id).single());
+    const installments = await one(borrower.client.from('installments').select('installment_number, due_date').eq('receivable_id', rec.id).order('installment_number'));
+    assert.strictEqual(installments.length, 10);
+    assert.deepStrictEqual(installments.slice(0, 6).map((row) => row.due_date), answer === 'sim'
+      ? ['2026-10-29', '2026-11-29', '2026-12-29', '2027-01-29', '2027-02-28', '2027-03-29']
+      : ['2026-10-29', '2026-11-13', '2026-11-28', '2026-12-13', '2026-12-28', '2027-01-12']);
+  });
+}
+
+test('Venda parcelada retoma a primeira data e executa após confirmar a regra mensal', async () => {
+  const seller = await createTestUser('schedule-sale');
+  await seedItem(seller, 'Moto Yamaha Fazer', 1000);
+  const now = new Date('2026-09-29T12:00:00Z');
+  const speak = (text: string) => runVoicePipeline(text, {
+    supabase: seller.client, userId: seller.id, now,
+    interpret: (speech, context) => interpretVoiceCommandWithLLM(speech, context, { mode: 'rules_only', now }),
+  });
+  const first = await speak('Vendi a Moto Yamaha Fazer pro Pedro por 3000, ele deu 1000 no Pix e o resto em 10 parcelas de 200.');
+  assert.strictEqual(first.assistant.status, 'needs_input', first.humanResponse);
+  const second = await speak('A primeira parcela vence dia 29 do 10.');
+  assert.strictEqual(second.assistant.status, 'needs_input', second.humanResponse);
+  if (second.assistant.status === 'needs_input') {
+    assert.strictEqual(second.assistant.message, 'As próximas ficam todo dia 29 de cada mês?');
+    assert.strictEqual(second.assistant.interaction?.type, 'binary');
+  }
+  const final = await speak('sim');
+  assert.strictEqual(final.executionStatus, 'executed', final.humanResponse);
+  const rec = await one(seller.client.from('receivables').select('id, total_amount').eq('user_id', seller.id).single());
+  assert.strictEqual(Number(rec.total_amount), 2000);
+  const installments = await one(seller.client.from('installments').select('due_date').eq('receivable_id', rec.id).order('installment_number'));
+  assert.deepStrictEqual(installments.slice(0, 6).map((row) => row.due_date),
+    ['2026-10-29', '2026-11-29', '2026-12-29', '2027-01-29', '2027-02-28', '2027-03-29']);
+});
+
 run('E2E MULTI-TURN CONTRA O BANCO REAL');

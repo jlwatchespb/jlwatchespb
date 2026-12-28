@@ -42,7 +42,7 @@ import { getSubscriptionAccess, writeDeniedMessage } from '@/lib/subscription';
 import { extractSpokenNumbers } from '@/lib/voice/numbers';
 import { toCents } from '@/lib/finance/money';
 import { confirmationAnswer } from '@/lib/ai/readback';
-import { AssistantErrorCode, AssistantResponse, errorResponse, OperationType } from '@/lib/api/assistant-response';
+import { AssistantErrorCode, AssistantInteraction, AssistantResponse, errorResponse, OperationType } from '@/lib/api/assistant-response';
 import { applyScreenContext, ScreenContext } from '@/lib/ai/screen-context';
 import { resolveCustomerReference } from '@/lib/domain/entity-resolver';
 import { createCustomer } from '@/lib/domain/customers';
@@ -95,6 +95,7 @@ type Outcome = Omit<VoiceProcessResult, 'metrics' | 'intent' | 'assistant'> & {
   candidates?: EntityCandidate[];
   operation?: { id?: string; type: OperationType; undoAvailable: boolean };
   errorCode?: AssistantErrorCode;
+  interaction?: AssistantInteraction;
 };
 
 /** R$ sem centavos quando o valor é inteiro: "R$ 1.500", "R$ 1.500,50". */
@@ -175,8 +176,8 @@ export async function runVoicePipeline(spokenText: string, deps: VoicePipelineDe
     latency_ms: Date.now() - t0,
   });
 
-  const { contextPatch: _patch, field: _field, candidates: _candidates, operation: _operation, errorCode: _code, ...result } = outcome;
-  void _patch; void _field; void _candidates; void _operation; void _code;
+  const { contextPatch: _patch, field: _field, candidates: _candidates, operation: _operation, errorCode: _code, interaction: _interaction, ...result } = outcome;
+  void _patch; void _field; void _candidates; void _operation; void _code; void _interaction;
   return {
     ...result,
     intent: interpreted.intent,
@@ -218,6 +219,7 @@ function toAssistantResponse(o: Outcome, fallbackReason?: string): AssistantResp
         message: o.humanResponse,
         field: o.field,
         candidates: o.candidates?.map((c) => ({ id: c.id, label: c.name, detail: c.detail })),
+        interaction: o.interaction ?? { type: 'freeform' },
       };
     default:
       return errorResponse(o.errorCode ?? (fallbackReason === 'not_configured' ? 'provider_unavailable' : 'internal'), o.humanResponse);
@@ -261,7 +263,11 @@ async function execute(
     const prompt = cmd.confirmationPrompt || 'Pode repetir com mais detalhes?';
     const field = fieldForMissing(cmd);
     const keepDraft = cmd.intent !== 'clarify_ambiguity' && cmd.intent !== 'unrecognized_command';
-    return askUser(prompt, keepDraft ? pending('missing_info', spokenText, prompt, cmd, field) : null, cmd.missingInformation.map((m) => m.type));
+    const nextPending = keepDraft ? pending('missing_info', spokenText, prompt, cmd, field) : null;
+    if (nextPending && field === 'installment_schedule' && cmd.scheduleFollowup === 'monthly_suggestion') {
+      nextPending.interaction = monthlySuggestionInteraction();
+    }
+    return askUser(prompt, nextPending, cmd.missingInformation.map((m) => m.type));
   }
 
   // Na tela de um cliente, criar sem dizer o nome é para ESSE cliente (não depende da LLM nem vira avulso)
@@ -322,8 +328,14 @@ async function executeQuery(cmd: InterpretedVoiceCommand, spokenText: string, co
 async function executeDeal(cmd: InterpretedVoiceCommand, spokenText: string, context: ConversationContext, deps: VoicePipelineDeps): Promise<Outcome> {
   const built = buildDealCommand(cmd);
   if (built.status === 'needs_input') {
-    const draft = built.field === 'installment_schedule' ? { ...cmd, scheduleRule: undefined, explicitDueDates: [], firstDueDate: undefined } : cmd;
-    return askUser(built.question, pending('missing_info', spokenText, built.question, draft, built.field), built.missing.map((m) => m.type));
+    const draft = built.field === 'installment_schedule' ? { ...cmd, scheduleRule: undefined } : cmd;
+    const partial = built.field === 'installment_schedule' && (draft.explicitDueDates?.length ?? 0) === 1
+      && (draft.installmentsCount ?? 1) > 1 && draft.scheduleFollowup !== 'details';
+    const question = partial ? interpretScheduleRule('', draft.installmentsCount!, todayISO(deps.now), draft.explicitDueDates).question!
+      : built.field === 'installment_schedule' && draft.scheduleFollowup === 'details' ? 'Como ficam as próximas parcelas?' : built.question;
+    const nextPending = pending('missing_info', spokenText, question, draft, built.field);
+    if (partial) nextPending.interaction = monthlySuggestionInteraction();
+    return askUser(question, nextPending, built.missing.map((m) => m.type));
   }
   if (built.status === 'invalid') {
     console.warn('[voice] DealCommand inválido, execução bloqueada:', built.errors);
@@ -476,8 +488,12 @@ async function executeLoan(cmd: InterpretedVoiceCommand, spokenText: string, con
   if (!principal) return askUser('Quanto você emprestou?', pending('missing_info', spokenText, 'Quanto você emprestou?', cmd, 'amount'));
   if (!count) return askUser('Em quantas parcelas ele vai te pagar?', pending('missing_info', spokenText, 'Em quantas parcelas ele vai te pagar?', cmd, 'installmentsCount'));
   if (!cmd.scheduleRule) {
-    const q = `Qual o vencimento das ${count} parcelas?`;
-    return askUser(q, pending('missing_info', spokenText, q, cmd, 'installment_schedule'), ['installment_due_date']);
+    const partial = (cmd.explicitDueDates?.length ?? 0) === 1 && count > 1 && cmd.scheduleFollowup !== 'details';
+    const q = partial ? interpretScheduleRule('', count, todayISO(deps.now), cmd.explicitDueDates).question!
+      : cmd.scheduleFollowup === 'details' ? 'Como ficam as próximas parcelas?' : `Qual o vencimento das ${count} parcelas?`;
+    const nextPending = pending('missing_info', spokenText, q, cmd, 'installment_schedule');
+    if (partial) nextPending.interaction = monthlySuggestionInteraction();
+    return askUser(q, nextPending, ['installment_due_date']);
   }
 
   const base = {
@@ -850,7 +866,23 @@ function pending(
   };
 }
 
+function monthlySuggestionInteraction(): AssistantInteraction {
+  return { type: 'binary', actions: [
+    { label: 'Sim', action: 'submit_answer', value: 'sim' },
+    { label: 'Não', action: 'voice_reply', prompt: 'Como ficam então?' },
+  ] };
+}
+
 function askUser(prompt: string, pendingConfirmation: PendingConfirmation | null, missing?: string[], candidates?: EntityCandidate[]): Outcome {
+  const interaction: AssistantInteraction = pendingConfirmation?.interaction
+    ?? (pendingConfirmation?.kind === 'confirm_execution'
+      ? { type: 'binary', actions: [
+          { label: 'Sim, pode lançar', action: 'submit_answer', value: 'sim' },
+          { label: 'Não', action: 'submit_answer', value: 'não' },
+        ] }
+      : candidates?.length
+        ? { type: 'choice', actions: candidates.map((c) => ({ label: c.name, action: 'submit_answer', value: c.name, detail: c.detail })) }
+        : { type: 'freeform' });
   return {
     success: true,
     humanResponse: prompt,
@@ -860,6 +892,7 @@ function askUser(prompt: string, pendingConfirmation: PendingConfirmation | null
     executionStatus: 'requires_confirmation',
     field: pendingConfirmation?.field,
     candidates,
+    interaction,
     contextPatch: { pendingConfirmation },
   };
 }
@@ -887,7 +920,7 @@ const ANSWER_FILLERS = new Set([
   'foi', 'e', 'era', 'ficou', 'pro', 'pra', 'para', 'por', 'r', 'reais', 'real', 'mil', 'dia', 'uns', 'umas', 'tipo',
   'acho', 'que', 'sim', 'isso', 'na', 'no', 'cliente', 'nome', 'dele', 'dela', 'ele', 'ela', 'valor', 'vezes', 'parcelas', 'em',
 ]);
-const BUSINESS_VERBS = /^(vend|pass|troq|peg|pag|mand|quit|abat|acert|compr|receb|dei|deu|complet|volt|joga|muda|tira|desconta|desfaz|estorn|junta)/;
+const BUSINESS_VERBS = /^(vend|emprest|pass|troq|peg|pag|mand|quit|abat|acert|compr|receb|dei|deu|complet|volt|joga|muda|tira|desconta|desfaz|estorn|junta)/;
 
 /** A fala é só a resposta (número/nome), sem outro comando junto? */
 function isBareAnswer(text: string): boolean {
@@ -959,11 +992,41 @@ export function resumePending(spokenText: string, p?: PendingConfirmation, now?:
   if (p.field === 'installment_schedule' && (draft.installmentsCount || draft.receivable)) {
     if (spokenText.trim().split(/\s+/).length > 25 || nameTokens(spokenText).some((token) => BUSINESS_VERBS.test(token))) return null;
     const count = draft.installmentsCount ?? 1;
-    const temporal = interpretScheduleRule(spokenText, count, todayISO(now), draft.explicitDueDates ?? []);
+    const existingDates = draft.explicitDueDates ?? (draft.firstDueDate ? [draft.firstDueDate] : []);
+    const answer = confirmationAnswer(spokenText);
+    const suggested = draft.scheduleFollowup === 'monthly_suggestion'
+      || (p.interaction?.type === 'binary' && p.interaction.actions.some((a) => a.action === 'voice_reply'));
+    if (suggested && answer === 'yes' && existingDates.length === 1) {
+      const firstDueDate = existingDates[0];
+      const confirmed = { ...draft, installmentsCount: count, firstDueDate, explicitDueDates: existingDates,
+        scheduleRule: { type: 'monthly_day' as const, firstDueDate, dayOfMonth: Number(firstDueDate.slice(8)) },
+        scheduleFollowup: undefined, missingInformation: draft.missingInformation.filter((m) => m.type !== 'installment_due_date'),
+        interpretation: { source: 'resume' as const } };
+      const gaps = completenessGaps(confirmed, true);
+      const allMissing = [...confirmed.missingInformation, ...gaps];
+      return { ...confirmed, requiresConfirmation: allMissing.length > 0 || draft.ambiguities.length > 0,
+        missingInformation: allMissing, confirmationPrompt: allMissing[0]?.promptQuestion ?? draft.ambiguities[0]?.suggestedPrompt };
+    }
+    if ((suggested && answer === 'no') || (p.interaction?.type === 'freeform' && answer !== null)) {
+      const question = 'Beleza. Como ficam as próximas parcelas?';
+      return { ...draft, installmentsCount: count, firstDueDate: existingDates[0], explicitDueDates: existingDates,
+        scheduleRule: undefined, scheduleFollowup: 'details', requiresConfirmation: true, confirmationPrompt: question,
+        missingInformation: [{ type: 'installment_due_date', description: question, promptQuestion: question },
+          ...draft.missingInformation.filter((m) => m.type !== 'installment_due_date')], interpretation: { source: 'resume' } };
+    }
+    if (/\bvou falar as datas\b/i.test(spokenText)) {
+      const question = 'Pode falar as datas das próximas parcelas.';
+      return { ...draft, installmentsCount: count, firstDueDate: existingDates[0], explicitDueDates: existingDates,
+        scheduleRule: undefined, scheduleFollowup: 'details', requiresConfirmation: true, confirmationPrompt: question,
+        missingInformation: [{ type: 'installment_due_date', description: question, promptQuestion: question },
+          ...draft.missingInformation.filter((m) => m.type !== 'installment_due_date')], interpretation: { source: 'resume' } };
+    }
+    const temporal = interpretScheduleRule(spokenText, count, todayISO(now), existingDates);
     const missingInformation = draft.missingInformation.filter((item) => item.type !== 'installment_due_date');
     const updated: InterpretedVoiceCommand = {
       ...draft, installmentsCount: count, scheduleRule: temporal.rule, explicitDueDates: temporal.explicitDates,
       firstDueDate: temporal.explicitDates[0],
+      scheduleFollowup: temporal.rule ? undefined : temporal.explicitDates.length === 1 && temporal.explicitDates.length > existingDates.length ? 'monthly_suggestion' : 'details',
       missingInformation, interpretation: { source: 'resume' },
     };
     if (!temporal.rule) {

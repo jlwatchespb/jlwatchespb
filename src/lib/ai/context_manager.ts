@@ -7,6 +7,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { EntityCandidate } from '@/lib/domain/entity-resolver';
+import type { AssistantInteraction } from '@/lib/api/assistant-response';
 
 export interface EntityReference {
   id?: string;
@@ -26,6 +27,8 @@ export interface PendingConfirmation {
   /** Campo que a resposta preenche: 'customer' | 'item' | 'debt' | 'installment' | campo numérico do draft. */
   field?: string;
   candidates?: EntityCandidate[];
+  /** Tipo e ações da pergunta pendente, persistidos entre falas. */
+  interaction?: AssistantInteraction;
   timestamp: number;
 }
 

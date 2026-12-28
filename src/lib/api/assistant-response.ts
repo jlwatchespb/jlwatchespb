@@ -8,6 +8,15 @@ export interface Candidate {
   detail?: string;
 }
 
+export type AssistantAction =
+  | { label: string; action: 'submit_answer'; value: string; detail?: string }
+  | { label: string; action: 'voice_reply'; prompt: string; detail?: string };
+
+export type AssistantInteraction =
+  | { type: 'binary'; actions: readonly [AssistantAction, AssistantAction] }
+  | { type: 'choice'; actions: readonly AssistantAction[] }
+  | { type: 'freeform' };
+
 export type OperationType = 'deal' | 'loan' | 'payment' | 'adjustment' | 'reversal' | 'renegotiation' | 'reschedule';
 
 export type AssistantErrorCode =
@@ -33,7 +42,7 @@ export type AssistantResponse =
       dealId?: string;
     }
   | { status: 'answered'; message: string }
-  | { status: 'needs_input'; message: string; field?: string; candidates?: Candidate[] }
+  | { status: 'needs_input'; message: string; field?: string; candidates?: Candidate[]; interaction?: AssistantInteraction }
   | { status: 'error'; message: string; retryable: boolean; code: AssistantErrorCode };
 
 export const RETRYABLE_CODES: ReadonlySet<AssistantErrorCode> = new Set(['rate_limited', 'provider_unavailable', 'internal']);

@@ -2,7 +2,7 @@
 // Tradução pura do contrato AssistantResponse para o que a tela mostra. O front decide só por `status`
 // e nunca exibe termos técnicos (STT, LLM, RPC...).
 
-import type { AssistantResponse } from '@/lib/api/assistant-response';
+import type { AssistantAction, AssistantResponse } from '@/lib/api/assistant-response';
 
 export type VoicePhase = 'idle' | 'recording' | 'uploading' | 'transcribing' | 'understanding' | 'executing' | 'done' | 'error';
 
@@ -21,11 +21,14 @@ export function isBusyPhase(phase: VoicePhase): boolean {
   return phase === 'uploading' || phase === 'transcribing' || phase === 'understanding' || phase === 'executing';
 }
 
-export interface AssistantChoice {
-  label: string;
-  /** Texto enviado como se fosse falado ao tocar no botão. */
-  say: string;
-  detail?: string;
+export type AssistantChoice = AssistantAction;
+
+export function dispatchAssistantAction(
+  choice: AssistantChoice,
+  handlers: { submitAnswer: (value: string) => void; voiceReply: (prompt: string) => void }
+): void {
+  if (choice.action === 'submit_answer') handlers.submitAnswer(choice.value);
+  else handlers.voiceReply(choice.prompt);
 }
 
 export interface AssistantView {
@@ -34,6 +37,7 @@ export interface AssistantView {
   message: string;
   undoOperationId?: string;
   choices: AssistantChoice[];
+  interactionType?: 'binary' | 'choice' | 'freeform';
   retry: boolean;
   subscriptionCta: boolean;
   /** Espera resposta do usuário (pergunta pendente). */
@@ -75,17 +79,14 @@ export function assistantView(res: AssistantResponse | null | undefined): Assist
       return { tone: 'info', title: 'Resposta', message: res.message, choices: [], retry: false, subscriptionCta: false, awaitingAnswer: false, refresh: false };
     case 'needs_input': {
       const confirmation = res.field === 'confirmation';
-      const choices: AssistantChoice[] = confirmation
-        ? [
-            { label: 'Sim, pode lançar', say: 'sim' },
-            { label: 'Não', say: 'não' },
-          ]
-        : (res.candidates ?? []).map((c) => ({ label: c.label, say: c.label, detail: c.detail }));
+      const choices: AssistantChoice[] = res.interaction?.type === 'binary' || res.interaction?.type === 'choice'
+        ? [...res.interaction.actions] : [];
       return {
         tone: 'question',
         title: confirmation ? 'Confere?' : 'Preciso saber',
         message: res.message,
         choices,
+        interactionType: res.interaction?.type,
         retry: false,
         subscriptionCta: false,
         awaitingAnswer: true,

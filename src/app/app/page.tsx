@@ -34,11 +34,6 @@ export default async function HomePage() {
         <HomeVoiceButton />
       </section>
 
-      <section aria-labelledby="quick-actions-title" className="mt-7">
-        <h2 id="quick-actions-title" className="mb-3 text-lg font-semibold text-white">O que você quer fazer?</h2>
-        <QuickActionsGrid />
-      </section>
-
       <section aria-label="Resumo" className="mt-7 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Link href="/app/clientes" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
           <Stat label="A receber" value={money(indicators?.naRua)} tone="amber" />
@@ -55,6 +50,12 @@ export default async function HomePage() {
       </section>
       {!indicators ? <p className="mt-2 text-sm text-slate-500">Não consegui carregar o resumo agora.</p> : null}
 
+      <section aria-labelledby="quick-actions-title" className="mt-7">
+        <h2 id="quick-actions-title" className="mb-3 text-lg font-semibold text-white">O que você quer fazer?</h2>
+        <QuickActionsGrid />
+      </section>
+
+      
       {reviewTotal > 0 ? (
         <section aria-label="Para completar" className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4">
           <div className="flex items-center justify-between gap-3">

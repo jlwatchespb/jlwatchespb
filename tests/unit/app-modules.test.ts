@@ -13,7 +13,7 @@ import { checkInstallmentPlan, saleRemaining, suggestInstallmentValue, tradeDiff
 import { buildManualSaleCommand, buildManualTradeCommand } from '../../src/lib/domain/manual-deal-commands';
 import { validateDealBalance } from '../../src/lib/finance/deal-balance';
 import { buildCustomerTimeline, debtLabel, installmentState, itemStatusView, timelineDayLabel } from '../../src/lib/domain/views';
-import { assistantView } from '../../src/lib/voice/assistant-view';
+import { assistantView, dispatchAssistantAction } from '../../src/lib/voice/assistant-view';
 import { applyScreenContext, parseScreenContext } from '../../src/lib/ai/screen-context';
 import { emptyContext } from '../../src/lib/ai/context_manager';
 import { guardRedirect, isPublicPath, safeNextPath } from '../../src/lib/auth/redirects';
@@ -232,11 +232,18 @@ test('AssistantResponse: executed com desfazer, answered, needs_input com candid
   const noUndo = assistantView({ status: 'executed', message: 'Pronto. Venda registrada.', undoAvailable: false, operationId: 'd1' });
   assert.strictEqual(noUndo.undoOperationId, undefined);
   assert.strictEqual(assistantView({ status: 'answered', message: 'Carlos deve R$ 800.' }).tone, 'info');
-  const who = assistantView({ status: 'needs_input', message: 'Qual João?', field: 'customer', candidates: [{ id: '1', label: 'João Silva' }, { id: '2', label: 'João Santos' }] });
-  assert.deepStrictEqual(who.choices.map((c) => c.say), ['João Silva', 'João Santos']);
+  const who = assistantView({ status: 'needs_input', message: 'Qual João?', field: 'customer', candidates: [{ id: '1', label: 'João Silva' }, { id: '2', label: 'João Santos' }],
+    interaction: { type: 'choice', actions: [
+      { label: 'João Silva', action: 'submit_answer', value: 'João Silva' },
+      { label: 'João Santos', action: 'submit_answer', value: 'João Santos' },
+    ] } });
+  assert.deepStrictEqual(who.choices.map((c) => c.action === 'submit_answer' ? c.value : null), ['João Silva', 'João Santos']);
   assert.ok(who.awaitingAnswer);
-  const confirm = assistantView({ status: 'needs_input', message: 'Entendi: ... Confirma?', field: 'confirmation' });
-  assert.deepStrictEqual(confirm.choices.map((c) => c.say), ['sim', 'não']);
+  const confirm = assistantView({ status: 'needs_input', message: 'Entendi: ... Confirma?', field: 'confirmation', interaction: { type: 'binary', actions: [
+    { label: 'Sim, pode lançar', action: 'submit_answer', value: 'sim' },
+    { label: 'Não', action: 'submit_answer', value: 'não' },
+  ] } });
+  assert.deepStrictEqual(confirm.choices.map((c) => c.action === 'submit_answer' ? c.value : null), ['sim', 'não']);
   const sub = assistantView({ status: 'error', message: 'Seu teste acabou.', retryable: false, code: 'subscription_required' });
   assert.ok(sub.subscriptionCta && !sub.retry);
   const free = assistantView({ status: 'error', message: 'Limite de clientes do Free.', retryable: false, code: 'plan_customer_limit' });
@@ -246,6 +253,29 @@ test('AssistantResponse: executed com desfazer, answered, needs_input com candid
   assert.ok(assistantView({ status: 'error', message: 'x', retryable: true, code: 'rate_limited' }).retry);
   assert.strictEqual(assistantView(undefined).tone, 'error');
   for (const v of [done, who, confirm, sub]) assert.ok(!/STT|LLM|RPC|Structured/i.test(`${v.title} ${v.message}`));
+});
+
+test('ações binárias da regra e da execução seguem destinos diferentes', () => {
+  const schedule = assistantView({ status: 'needs_input', field: 'installment_schedule',
+    message: 'As próximas ficam todo dia 29 de cada mês?', interaction: { type: 'binary', actions: [
+      { label: 'Sim', action: 'submit_answer', value: 'sim' },
+      { label: 'Não', action: 'voice_reply', prompt: 'Como ficam então?' },
+    ] } });
+  const execution = assistantView({ status: 'needs_input', field: 'confirmation', message: 'Confirma?',
+    interaction: { type: 'binary', actions: [
+      { label: 'Sim', action: 'submit_answer', value: 'sim' },
+      { label: 'Não', action: 'submit_answer', value: 'não' },
+    ] } });
+  const submitted: string[] = [];
+  const voicePrompts: string[] = [];
+  const handlers = { submitAnswer: (value: string) => submitted.push(value), voiceReply: (prompt: string) => voicePrompts.push(prompt) };
+  assert.strictEqual(schedule.interactionType, 'binary');
+  schedule.choices.forEach((choice) => dispatchAssistantAction(choice, handlers));
+  assert.deepStrictEqual(submitted, ['sim']);
+  assert.deepStrictEqual(voicePrompts, ['Como ficam então?']);
+  execution.choices.forEach((choice) => dispatchAssistantAction(choice, handlers));
+  assert.deepStrictEqual(submitted, ['sim', 'sim', 'não']);
+  assert.deepStrictEqual(voicePrompts, ['Como ficam então?']);
 });
 
 // ------------------------------------------------------------------ voz contextual

@@ -76,6 +76,8 @@ export interface InterpretedVoiceCommand {
   recurrenceDay?: number;
   intervalDays?: number;
   scheduleRule?: InstallmentScheduleRule;
+  /** Estado interno da pergunta de recorrência na retomada do diálogo. */
+  scheduleFollowup?: 'monthly_suggestion' | 'details';
   amount?: number;
   adjustmentAmount?: number;
   adjustmentType?: 'discount' | 'item_offset' | 'debt_offset' | 'service_offset';

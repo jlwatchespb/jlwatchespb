@@ -308,6 +308,7 @@ function finalize(
     }
     // A regra aceita é reconstruída da fala; datas devolvidas pela LLM nunca entram sozinhas na execução.
     cmd = { ...cmd, scheduleRule: temporal.rule, explicitDueDates: temporal.explicitDates,
+      scheduleFollowup: !temporal.rule && temporal.explicitDates.length === 1 && cmd.installmentsCount! > 1 ? 'monthly_suggestion' : undefined,
       firstDueDate: temporal.explicitDates[0], dueDay: temporal.rule?.type === 'monthly_day' ? temporal.rule.dayOfMonth : undefined };
   }
   const groundingIssues = meta.source === 'guardrail' ? [] : checkGrounding(cmd, spokenText, context);
@@ -362,7 +363,9 @@ function finalize(
     missingInformation,
     requiresConfirmation,
     confirmationPrompt: requiresConfirmation
-      ? cmd.confirmationPrompt || ambiguities[0]?.suggestedPrompt || missingInformation[0]?.promptQuestion || 'Não entendi com clareza. Você vendeu, trocou ou recebeu algum valor?'
+      ? cmd.scheduleFollowup === 'monthly_suggestion' && ambiguities.length === 0
+        && missingInformation[0]?.type === 'installment_due_date' ? scheduleQuestion
+        : cmd.confirmationPrompt || ambiguities[0]?.suggestedPrompt || missingInformation[0]?.promptQuestion || 'Não entendi com clareza. Você vendeu, trocou ou recebeu algum valor?'
       : undefined,
     interpretation: meta,
   };

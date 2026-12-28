@@ -375,7 +375,12 @@ test('resposta curta com primeira data preserva negócio e pede recorrência', (
   assert.deepStrictEqual(first?.explicitDueDates, ['2026-09-28']);
   assert.strictEqual(first?.requiresConfirmation, true);
   assert.match(first?.confirmationPrompt ?? '', /todo dia 28/);
-  const second = resumePending('Sim', { ...pending, draft: first as unknown as Record<string, unknown> }, now);
+  const second = resumePending('Sim', { ...pending, draft: first as unknown as Record<string, unknown>,
+    interaction: { type: 'binary', actions: [
+      { label: 'Sim', action: 'submit_answer', value: 'sim' },
+      { label: 'Não', action: 'voice_reply', prompt: 'Como ficam então?' },
+    ] },
+  }, now);
   assert.strictEqual(second?.scheduleRule?.type, 'monthly_day');
   assert.strictEqual(second?.requiresConfirmation, false);
   const built = buildDealCommand(second!);
@@ -385,6 +390,99 @@ test('resposta curta com primeira data preserva negócio e pede recorrência', (
     assert.deepStrictEqual(built.command.receivables[0].installments?.manualInstallments?.slice(0, 2).map((i) => [i.dueDate, i.amount]),
       [['2026-09-28', 200], ['2026-10-28', 200]]);
   }
+});
+
+test('datas brasileiras da primeira parcela não inventam recorrência', () => {
+  const variants = [
+    '29/10', 'dia 29/10', '29 de outubro', 'dia 29 de outubro', '29 do 10', 'dia 29 do 10',
+    'a primeira vence dia 29 do 10', 'a primeira parcela vence dia 29 do 10', 'primeira dia 29 do 10',
+    'A primeira parcela vence dia 29 do 10. São 10 parcelas.',
+  ];
+  for (const phrase of variants) {
+    const result = interpretScheduleRule(phrase, 10, '2026-09-29');
+    assert.deepStrictEqual(result.explicitDates, ['2026-10-29'], phrase);
+    assert.strictEqual(result.rule, undefined, phrase);
+    assert.strictEqual(result.question, 'As próximas ficam todo dia 29 de cada mês?', phrase);
+  }
+  for (const [phrase, date] of [
+    ['primeira dia 5 do 11', '2026-11-05'], ['primeira 15/10', '2026-10-15'],
+    ['primeira dia 31 de outubro', '2026-10-31'], ['primeira vence amanhã', '2026-09-30'],
+    ['primeira vence dia 10 do mês que vem', '2026-10-10'],
+  ]) {
+    const result = interpretScheduleRule(phrase, 10, '2026-09-29');
+    assert.deepStrictEqual(result.explicitDates, [date], phrase);
+    assert.strictEqual(result.rule, undefined, phrase);
+    assert.match(result.question ?? '', /As próximas ficam todo dia/);
+  }
+  for (const phrase of [
+    'A primeira vence dia 29 do 10 e as outras todo dia 29.',
+    'começa dia 29 do 10, todo mês dia 29',
+    'primeira 29/10 e depois todo dia 29',
+    'a primeira é 29 de outubro e as outras mensalmente',
+  ]) {
+    assert.deepStrictEqual(interpretScheduleRule(phrase, 10, '2026-09-29').rule,
+      { type: 'monthly_day', firstDueDate: '2026-10-29', dayOfMonth: 29 }, phrase);
+  }
+  assert.deepStrictEqual(buildInstallmentSchedule({ total: 5000, count: 10,
+    rule: { type: 'monthly_day', firstDueDate: '2026-10-29', dayOfMonth: 29 } }).map((item) => item.dueDate).slice(0, 6),
+  ['2026-10-29', '2026-11-29', '2026-12-29', '2027-01-29', '2027-02-28', '2027-03-29']);
+});
+
+test('primeira data dita no comando inicial mantém pergunta mensal explícita', async () => {
+  const speech = 'Emprestei 5 mil pro João em 10 parcelas de 500 sem juros. A primeira vence dia 29 do 10.';
+  const llm = llmOutput({ intent: 'create_loan', customerName: 'João', amount: 5000,
+    installmentsCount: 10, installmentAmount: 500, interestType: 'none' });
+  const result = await interpretVoiceCommandWithLLM(speech, emptyContext('u'), {
+    llm: fakeLLM(JSON.stringify(llm)), now: new Date('2026-09-29T12:00:00Z') });
+  assert.deepStrictEqual(result.explicitDueDates, ['2026-10-29']);
+  assert.strictEqual(result.scheduleRule, undefined);
+  assert.strictEqual(result.scheduleFollowup, 'monthly_suggestion');
+  assert.strictEqual(result.confirmationPrompt, 'As próximas ficam todo dia 29 de cada mês?');
+});
+
+test('retomada de parcelamento preserva o comando após sim, não e outra regra', () => {
+  const draft = interpreted({ intent: 'create_loan', counterparty: { name: 'João' }, amount: 5000,
+    interestType: 'none', installmentsCount: 10, installmentAmount: 500,
+    missingInformation: [{ type: 'installment_due_date', description: 'Qual o vencimento?', promptQuestion: 'Qual o vencimento?' }] });
+  const pending = { kind: 'missing_info' as const, originalTranscript: 'Emprestei cinco mil pro João em dez parcelas de quinhentos sem juros.',
+    promptAsked: 'Qual o vencimento das 10 parcelas?', draft: draft as unknown as Record<string, unknown>,
+    field: 'installment_schedule', timestamp: 0 };
+  const now = new Date('2026-09-29T12:00:00Z');
+  const first = resumePending('A primeira parcela vence dia 29 do 10.', pending, now)!;
+  assert.deepStrictEqual(first.explicitDueDates, ['2026-10-29']);
+  assert.strictEqual(first.firstDueDate, '2026-10-29');
+  assert.strictEqual(first.scheduleRule, undefined);
+  assert.strictEqual(first.confirmationPrompt, 'As próximas ficam todo dia 29 de cada mês?');
+  assert.strictEqual(first.scheduleFollowup, 'monthly_suggestion');
+  const suggestion = { ...pending, draft: first as unknown as Record<string, unknown>,
+    interaction: { type: 'binary' as const, actions: [
+      { label: 'Sim', action: 'submit_answer' as const, value: 'sim' },
+      { label: 'Não', action: 'voice_reply' as const, prompt: 'Como ficam então?' },
+    ] as const } };
+  const yes = resumePending('sim', suggestion, now)!;
+  assert.deepStrictEqual(yes.scheduleRule, { type: 'monthly_day', firstDueDate: '2026-10-29', dayOfMonth: 29 });
+  assert.strictEqual(yes.requiresConfirmation, false);
+  assert.deepStrictEqual([yes.counterparty?.name, yes.amount, yes.interestType, yes.installmentsCount], ['João', 5000, 'none', 10]);
+  const no = resumePending('não', suggestion, now)!;
+  assert.deepStrictEqual(no.explicitDueDates, ['2026-10-29']);
+  assert.strictEqual(no.scheduleRule, undefined);
+  assert.strictEqual(no.confirmationPrompt, 'Beleza. Como ficam as próximas parcelas?');
+  const details = { ...pending, draft: no as unknown as Record<string, unknown>, interaction: { type: 'freeform' as const } };
+  const interval = resumePending('a cada 15 dias', details, now)!;
+  assert.deepStrictEqual(interval.scheduleRule, { type: 'interval_days', firstDueDate: '2026-10-29', intervalDays: 15 });
+  assert.strictEqual(interval.requiresConfirmation, false);
+  assert.deepStrictEqual(resumePending('todo dia 29', details, now)?.scheduleRule,
+    { type: 'monthly_day', firstDueDate: '2026-10-29', dayOfMonth: 29 });
+  assert.deepStrictEqual(resumePending('a segunda vence dia 10 de novembro e depois todo dia 10', details, now)?.scheduleRule,
+    { type: 'hybrid', explicitDates: ['2026-10-29', '2026-11-10'], remainingRule: { type: 'monthly_day', dayOfMonth: 10 } });
+  const lastDay = resumePending('as próximas vencem no último dia de cada mês', details, now)?.scheduleRule;
+  assert.deepStrictEqual(lastDay, { type: 'hybrid', explicitDates: ['2026-10-29'],
+    remainingRule: { type: 'monthly_day', dayOfMonth: 31 } });
+  assert.deepStrictEqual(buildInstallmentSchedule({ total: 100, count: 3, rule: lastDay! }).map((item) => item.dueDate),
+    ['2026-10-29', '2026-11-30', '2026-12-31']);
+  assert.deepStrictEqual(resumePending('vou falar as datas', details, now)?.explicitDueDates, ['2026-10-29']);
+  assert.deepStrictEqual(resumePending('sim', details, now)?.explicitDueDates, ['2026-10-29']);
+  assert.strictEqual(resumePending('sim', details, now)?.scheduleRule, undefined);
 });
 
 test('regra temporal: mensal, dias exatos, datas livres e híbrida', () => {
