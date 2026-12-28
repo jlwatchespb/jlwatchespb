@@ -17,7 +17,7 @@ const quickActions: QuickAction[] = [
   { href: '/app/vendas/nova', icon: <ShoppingBag className="h-5 w-5" aria-hidden />, label: 'Nova venda', hint: 'À vista ou parcelada', tone: 'emerald' },
   { href: '/app/receber', icon: <HandCoins className="h-5 w-5" aria-hidden />, label: 'Receber pagamento', hint: 'Parcela, parcial ou quitação', tone: 'amber' },
   { href: '/app/clientes/novo', icon: <UserPlus className="h-5 w-5" aria-hidden />, label: 'Novo cliente', hint: 'Nome e telefone', tone: 'sky' },
-  { href: '/app/estoque/novo', icon: <PackagePlus className="h-5 w-5" aria-hidden />, label: 'Nova mercadoria', hint: 'Celular, moto, carro, peça…', tone: 'violet' },
+  { href: '/app/estoque/novo', icon: <PackagePlus className="h-5 w-5" aria-hidden />, label: 'Nova mercadoria', hint: 'Relógio, pulseira, peça…', tone: 'violet' },
   { href: '/app/emprestimos/novo', icon: <Banknote className="h-5 w-5" aria-hidden />, label: 'Emprestar dinheiro', hint: 'Com juros e parcelas', tone: 'rose' },
   { href: '/app/trocas/nova', icon: <ArrowLeftRight className="h-5 w-5" aria-hidden />, label: 'Nova troca', hint: 'Com ou sem volta', tone: 'cyan' },
 ];

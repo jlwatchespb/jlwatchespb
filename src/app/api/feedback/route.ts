@@ -1,6 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 
-const CATEGORIES = new Set(['bug', 'billing', 'suggestion', 'other']);
+const CATEGORIES = new Set(['bug', 'suggestion', 'other']);
 const SENSITIVE = /(?:sk-[a-z0-9_-]{12,}|\$aact_[a-z0-9_-]+|(?:senha|password|token|chave de api)\s*[:=]|\b(?:\d[ -]*?){13,19}\b)/i;
 
 export async function POST(request: Request) {

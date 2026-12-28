@@ -8,11 +8,11 @@ import { PageHeader } from '@/components/ui/layout';
 export const metadata: Metadata = { title: 'Nova venda' };
 
 export default async function NewSalePage({ searchParams }: { searchParams: Promise<{ cliente?: string; item?: string }> }) {
-  const { supabase, user } = await requireSession();
+  const { supabase } = await requireSession();
   const [{ cliente, item }, customers, items] = await Promise.all([
     searchParams,
-    listCustomerOptions(supabase, user.id),
-    listAvailableItemOptions(supabase, user.id),
+    listCustomerOptions(supabase),
+    listAvailableItemOptions(supabase),
   ]);
 
   return (

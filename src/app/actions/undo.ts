@@ -9,7 +9,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { reverseAndDescribe } from '@/lib/ai/orchestrator';
 import { rescheduleInstallment } from '@/lib/domain/financial-operations';
-import { getSubscriptionAccess, writeDeniedMessage } from '@/lib/subscription';
 
 const UNDOABLE = ['REGISTER_PAYMENT', 'REGISTER_ADJUSTMENT', 'UPDATE_DUE_DATE', 'EXECUTE_DEAL_TRANSACTION_ATOMIC', 'RENEGOTIATE_INSTALLMENTS', 'REVERSE_SETTLEMENT'];
 
@@ -18,9 +17,6 @@ export async function undoLastAction(): Promise<{ success: boolean; message: str
     const supabase = (await createClient()) as unknown as SupabaseClient;
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: '', error: 'Não autenticado.' };
-
-    const access = await getSubscriptionAccess(supabase);
-    if (!access.canWrite) return { success: false, message: writeDeniedMessage(access.reason) };
 
     const { data: lastLog } = await supabase
       .from('audit_log')

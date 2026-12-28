@@ -6,7 +6,6 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { assertWritePermission } from '@/lib/subscription';
 import { applySettlement, rescheduleInstallment } from '@/lib/domain/financial-operations';
 import { PaymentMethod, AdjustmentType } from '@/types/domain';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
@@ -19,16 +18,14 @@ async function authenticatedClient() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
-  await assertWritePermission(user.id, supabase);
   return { supabase, user };
 }
 
-async function installmentObligation(supabase: Awaited<ReturnType<typeof createClient>>, userId: string, installmentId: string) {
+async function installmentObligation(supabase: Awaited<ReturnType<typeof createClient>>, installmentId: string) {
   const { data } = await supabase
     .from('installments')
     .select('id, receivable_id, payable_id')
     .eq('id', installmentId)
-    .eq('user_id', userId)
     .maybeSingle();
   return data;
 }
@@ -47,7 +44,7 @@ export async function registerPaymentAction(input: {
       return { success: false, error: 'O valor do pagamento deve ser maior que zero.' };
     }
 
-    const inst = await installmentObligation(auth.supabase, auth.user.id, input.installmentId);
+    const inst = await installmentObligation(auth.supabase, input.installmentId);
     if (!inst) return { success: false, error: 'Parcela não encontrada.' };
 
     const res = await applySettlement(auth.supabase, {
@@ -85,7 +82,7 @@ export async function registerAdjustmentAction(input: {
     let receivableId: string | undefined;
     let payableId: string | undefined;
     if (input.installmentId) {
-      const inst = await installmentObligation(supabase, user.id, input.installmentId);
+      const inst = await installmentObligation(supabase, input.installmentId);
       if (!inst) return { success: false, error: 'Parcela não encontrada.' };
       receivableId = inst.receivable_id ?? undefined;
       payableId = inst.payable_id ?? undefined;
@@ -93,7 +90,6 @@ export async function registerAdjustmentAction(input: {
       const { data: recs } = await supabase
         .from('receivables')
         .select('id')
-        .eq('user_id', user.id)
         .eq('deal_id', input.dealId)
         .in('status', ['pending', 'partially_paid']);
       if (!recs || recs.length !== 1) {
@@ -185,7 +181,6 @@ export async function receivePaymentAction(input: ReceivePaymentInput): Promise<
   });
   if (!res.success || !res.settlementId) {
     if (res.exceedsBalance) return { ok: false, error: 'O valor passa do que falta pagar. Confira o valor.' };
-    if (res.error?.includes('Assinatura inativa')) return { ok: false, error: 'Seu período de teste acabou. Assine para continuar registrando.' };
     return { ok: false, error: 'Não consegui registrar o pagamento. Nada foi alterado.' };
   }
 
@@ -233,7 +228,6 @@ export async function renegotiateDebtAction(input: RenegotiateInput): Promise<{ 
   });
   if (!res.success) {
     if (res.error?.includes('passado')) return { ok: false, error: 'O primeiro vencimento não pode ser no passado.' };
-    if (res.error?.includes('Assinatura inativa')) return { ok: false, error: 'Seu período de teste acabou. Assine para continuar registrando.' };
     return { ok: false, error: 'Não consegui renegociar. Nada foi alterado.' };
   }
   const first = res.newInstallments?.[0];

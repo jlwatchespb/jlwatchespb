@@ -14,20 +14,21 @@ const geistMono = Geist_Mono({
 
 // Zoom liberado (acessibilidade): campos usam fonte ≥ 16px para o iPhone não ampliar sozinho.
 export const viewport: Viewport = {
-  themeColor: "#090d16",
+  themeColor: "#0a0a0a",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
 };
 
 export const metadata: Metadata = {
-  title: { default: "CRM Voz — Você fala. Ele organiza.", template: "%s · CRM Voz" },
-  description: "O CRM de voz para revendedores autônomos. Controle de compras, vendas, trocas com volta e valores a receber sem complicação.",
+  title: { default: "JL Watches", template: "%s · JL Watches" },
+  description: "Sistema de vendas, estoque e recebimentos da JL Watches.",
+  robots: { index: false, follow: false },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "CRM Voz",
+    title: "JL Watches",
   },
 };
 
@@ -41,7 +42,7 @@ export default function RootLayout({
       lang="pt-BR"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#090d16] text-slate-100">{children}</body>
+      <body className="min-h-full flex flex-col bg-[#0a0a0a] text-slate-100">{children}</body>
     </html>
   );
 }

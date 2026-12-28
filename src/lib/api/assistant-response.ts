@@ -20,10 +20,6 @@ export type AssistantInteraction =
 export type OperationType = 'deal' | 'loan' | 'payment' | 'adjustment' | 'reversal' | 'renegotiation' | 'reschedule';
 
 export type AssistantErrorCode =
-  | 'subscription_required'
-  | 'plan_customer_limit'
-  | 'plan_voice_limit'
-  | 'voice_monthly_limit'
   | 'unauthenticated'
   | 'rate_limited'
   | 'not_found'

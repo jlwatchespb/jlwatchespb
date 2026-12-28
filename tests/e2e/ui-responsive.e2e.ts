@@ -13,7 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { createServerClient } from '@supabase/ssr';
-import { createTestUser, env, run, test, TestUser } from './helpers';
+import { createTestUser, env, run, test, TestUser, trackTestUser } from './helpers';
 import { createCustomer } from '../../src/lib/domain/customers';
 import { createItem } from '../../src/lib/domain/items';
 import { buildManualSaleCommand } from '../../src/lib/domain/manual-deal-commands';
@@ -132,73 +132,21 @@ const ROUTES = () => [
   `/app/receber?cliente=${ids.carlos}`,
   '/app/negocios',
   '/app/conta',
+  '/app/usuarios',
   `/app/clientes/${ids.avulso}`,
   '/app/estoque?filtro=revisar',
 ];
 
-for (const device of DEVICES) {
-  test(`landing ${device.name} ${device.width}x${device.height}: safe area, CTAs e planos`, async () => {
-    const ctx = await browser.newContext({ viewport: { width: device.width, height: device.height }, locale: 'pt-BR' });
-    const page = await ctx.newPage();
-    const response = await page.goto(`${BASE}/`, { waitUntil: 'load', timeout: 60_000 });
-    assert.equal(response?.status(), 200);
-    await applySafeArea(page, device);
-    const safeSide = device.name === 'iPhone Pro' ? 24 : 0;
-    if (safeSide) await page.addStyleTag({ content: `:root { --safe-left: ${safeSide}px !important; --safe-right: ${safeSide}px !important; }` });
-
-    const layout = await page.evaluate(({ safeTop, safeSide }) => {
-      const header = document.querySelector('header');
-      const brand = [...(header?.querySelectorAll('span') ?? [])].find((element) => element.textContent?.trim() === 'CRM Voz');
-      const links = [...(header?.querySelectorAll('a') ?? [])];
-      const controls = [...(brand ? [brand.getBoundingClientRect()] : []), ...links.map((link) => link.getBoundingClientRect())];
-      const cards = [...document.querySelectorAll('#planos article')];
-      return {
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        headerSafe: controls.length === 3 && controls.every((rect) => rect.top >= safeTop - 1),
-        headerSideSafe: controls.every((rect) => rect.left >= safeSide - 1 && rect.right <= innerWidth - safeSide + 1),
-        headerCompact: (header?.getBoundingClientRect().height ?? 0) <= safeTop + 72,
-        ctas: links.map((link) => ({ href: link.getAttribute('href'), text: link.textContent?.trim(), rect: link.getBoundingClientRect() })),
-        brandRight: brand?.getBoundingClientRect().right ?? 0,
-        cards: cards.map((card) => ({ width: card.clientWidth, scrollWidth: card.scrollWidth, right: card.getBoundingClientRect().right })),
-      };
-    }, { safeTop: device.safeTop, safeSide });
-    assert.ok(layout.overflow <= 1, `landing ${device.name}: overflow ${layout.overflow}px`);
-    assert.ok(layout.headerSafe, `landing ${device.name}: header sob status bar`);
-    assert.ok(layout.headerSideSafe, `landing ${device.name}: header fora da safe area lateral`);
-    assert.ok(layout.headerCompact, `landing ${device.name}: header alto demais`);
-    assert.deepStrictEqual(layout.ctas.map((cta) => cta.href), ['/login', '/cadastro']);
-    assert.ok(layout.brandRight <= layout.ctas[0].rect.left + 1, `landing ${device.name}: marca e Entrar sobrepostos`);
-    assert.ok(layout.ctas[0].rect.right <= layout.ctas[1].rect.left + 1, `landing ${device.name}: CTAs sobrepostos`);
-    assert.ok(layout.ctas.every((cta) => cta.rect.width >= 44 && cta.rect.height >= 44), `landing ${device.name}: CTA pequeno`);
-    assert.equal(layout.cards.length, 3);
-    assert.ok(layout.cards.every((card) => card.scrollWidth <= card.width + 1 && card.right <= device.width + 1), `landing ${device.name}: card cortado`);
-
-    await page.getByRole('heading', { name: 'Escolha como começar' }).waitFor();
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await screenshot(page, device, '/');
-    for (const cta of await page.locator('#planos article a').all()) {
-      assert.equal(await cta.getAttribute('href'), '/cadastro');
-      await cta.scrollIntoViewIfNeeded();
-      await cta.evaluate((element) => {
-        const headerHeight = document.querySelector('header')?.getBoundingClientRect().height ?? 0;
-        if (element.getBoundingClientRect().top < headerHeight) {
-          window.scrollBy(0, element.getBoundingClientRect().top - headerHeight - 12);
-        }
-      });
-      const rect = await cta.boundingBox();
-      const headerHeight = await page.locator('header').evaluate((element) => element.getBoundingClientRect().height);
-      assert.ok(rect && rect.y >= headerHeight - 1 && rect.y + rect.height <= device.height - device.safeBottom + 1, `landing ${device.name}: CTA do plano fora da área visível`);
-    }
-    if (SHOTS && [375, 390, 393, 412, 430, 1440].includes(device.width) && device.name !== 'Mobile sem inset') {
-      await page.locator('#planos').evaluate((element) => {
-        const headerHeight = document.querySelector('header')?.getBoundingClientRect().height ?? 0;
-        window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - headerHeight - 12);
-      });
-      await page.screenshot({ path: path.join(SHOTS, `${device.width}x${device.height}-planos.png`) });
-    }
-    await ctx.close();
-  });
-}
+test('página inicial leva ao login; cadastro público e páginas de venda não existem mais', async () => {
+  const anon = await browser.newContext();
+  const page = await anon.newPage();
+  await page.goto(`${BASE}/`);
+  assert.strictEqual(new URL(page.url()).pathname, '/login');
+  for (const route of ['/cadastro', '/termos', '/privacidade', '/api/billing/status', '/api/webhooks/payment']) {
+    assert.strictEqual((await anon.request.get(`${BASE}${route}`)).status(), 404, route);
+  }
+  await anon.close();
+});
 
 for (const device of DEVICES) {
   test(`campos de data ${device.name} ${device.width}x${device.height}: altura e valor nativo`, async () => {
@@ -272,7 +220,7 @@ for (const device of DEVICES) {
         const headerControls = [...(header?.querySelectorAll('a, button') || [])].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
         const bottomNav = document.querySelector('nav[aria-label="Navegação inferior"]');
         const bottomControls = [...(bottomNav?.querySelectorAll('a, button') || [])].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
-        const brand = header?.querySelector('a[aria-label="CRM Voz — Início"]')?.getBoundingClientRect();
+        const brand = header?.querySelector('a[aria-label="JL Watches — Início"]')?.getBoundingClientRect();
         const badge = [...(header?.querySelectorAll('a[href="/app/conta"]') || [])]
           .map((element) => element.getBoundingClientRect()).find((rect) => rect.width && rect.height);
         const lastContent = document.querySelector('main')?.lastElementChild?.getBoundingClientRect();
@@ -304,7 +252,7 @@ for (const device of DEVICES) {
       if (!check.bottomSafe) problems.push(`${route}: controle sobre o home indicator`);
       if (!check.bottomTargets) problems.push(`${route}: controle inferior menor que 44px`);
       if (!check.lastContentClear) problems.push(`${route}: último conteúdo encoberto pela barra`);
-      if (['/app', '/app/clientes', '/app/estoque', '/app/conta'].includes(route)) {
+      if (['/app', '/app/clientes', '/app/estoque', '/app/conta', '/app/usuarios'].includes(route)) {
         await page.evaluate(() => window.scrollTo(0, 0));
         await screenshot(page, device, route);
       }
@@ -312,10 +260,10 @@ for (const device of DEVICES) {
     await ctx.close();
     const anon = await browser.newContext({ viewport: { width: device.width, height: device.height } });
     const login = await anon.newPage();
-    for (const route of ['/login', '/cadastro', '/esqueci-senha']) {
+    for (const route of ['/login', '/esqueci-senha', '/acesso-desativado']) {
       await open(login, route);
       await applySafeArea(login, device);
-      const logoTop = await login.getByRole('link', { name: 'CRM Voz — página inicial' }).evaluate((element) => element.getBoundingClientRect().top);
+      const logoTop = await login.getByRole('link', { name: 'JL Watches — página inicial' }).evaluate((element) => element.getBoundingClientRect().top);
       if (logoTop < device.safeTop - 1) problems.push(`${route}: logo sob a status bar`);
       await login.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       const contentBottom = await login.locator('main > div').evaluate((element) => element.getBoundingClientRect().bottom);
@@ -442,6 +390,44 @@ test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; cust
   await page.getByLabel('Valor de compra').fill('180');
   await page.getByRole('button', { name: 'Salvar custo' }).click();
   await page.getByText('Custo salvo. Lucro da venda: R$ 120.').waitFor({ timeout: 15000 });
+  await ctx.close();
+});
+
+test('Usuários: cria com senha provisória, a pessoa entra e vê os dados da loja, é desativada e perde o acesso', async () => {
+  const email = `e2e-ui-novo-${Date.now()}@figocrm.test`;
+  const password = `Rel0gio-${Math.random().toString(36).slice(2)}`;
+  const ctx = await authedContext(390);
+  const page = await ctx.newPage();
+  await open(page, '/app/usuarios');
+  await page.getByLabel('Nome').fill('Vendedor Novo');
+  await page.getByLabel('E-mail').fill(email);
+  await page.getByLabel('Senha provisória').fill(password);
+  await page.getByRole('button', { name: 'Criar usuário' }).click();
+  await page.getByText(/Vendedor Novo já pode entrar/).waitFor({ timeout: 15000 });
+  await trackTestUser(email);
+
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'pt-BR' });
+  const p = await other.newPage();
+  await p.goto(`${BASE}/login`);
+  await p.getByLabel('E-mail').fill(email);
+  await p.getByLabel('Senha').fill(password);
+  await p.getByRole('button', { name: 'Entrar' }).click();
+  await p.waitForURL((url) => url.pathname === '/app', { timeout: 15000 });
+  await open(p, '/app/clientes');
+  assert.ok(await p.getByText('Carlos Alberto').first().isVisible(), 'vê o cliente cadastrado pelo colega');
+
+  await page.getByRole('button', { name: 'Desativar' }).click();
+  await page.getByRole('button', { name: 'Confirmar desativação' }).click();
+  await page.getByText('Desativado', { exact: true }).waitFor({ timeout: 15000 });
+  await p.goto(`${BASE}/app/clientes`);
+  await p.waitForURL((url) => url.pathname === '/acesso-desativado', { timeout: 15000 });
+  if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'acesso-desativado.png') });
+  await p.goto(`${BASE}/login`);
+  await p.getByLabel('E-mail').fill(email);
+  await p.getByLabel('Senha').fill(password);
+  await p.getByRole('button', { name: 'Entrar' }).click();
+  await p.getByText(/Seu acesso está desativado/).waitFor({ timeout: 15000 });
+  await other.close();
   await ctx.close();
 });
 

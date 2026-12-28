@@ -7,7 +7,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { reverseAndDescribe } from '@/lib/ai/orchestrator';
 import { errorResponse } from '@/lib/api/assistant-response';
-import { getSubscriptionAccess, writeDeniedMessage } from '@/lib/subscription';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -22,16 +21,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ assistant: errorResponse('validation', 'Não sei qual operação desfazer.') }, { status: 400 });
   }
 
-  const access = await getSubscriptionAccess(supabase);
-  if (!access.canWrite) {
-    return NextResponse.json({ assistant: errorResponse('subscription_required', writeDeniedMessage(access.reason)) }, { status: 403 });
-  }
-
   const { data: settlement } = await supabase
     .from('settlements')
     .select('id, customers(name)')
     .eq('id', operationId)
-    .eq('user_id', user.id)
     .maybeSingle();
   if (!settlement) {
     return NextResponse.json({ assistant: errorResponse('not_found', 'Não achei essa operação para desfazer.') }, { status: 404 });

@@ -25,7 +25,7 @@ export async function checkPwnedPassword(password: string): Promise<PwnedPasswor
   try {
     const response = await fetch(`${RANGE_URL}${prefix}`, {
       method: 'GET',
-      headers: { 'Add-Padding': 'true', 'User-Agent': 'FigoCRM-Password-Safety/1.0' },
+      headers: { 'Add-Padding': 'true', 'User-Agent': 'Password-Safety/1.0' },
       cache: 'no-store',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

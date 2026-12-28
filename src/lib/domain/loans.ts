@@ -5,7 +5,6 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { toReais } from '@/lib/finance/money';
-import { writeDeniedMessage } from '@/lib/subscription';
 import { LoanPlan, LoanPlanInput, planLoan } from '@/lib/domain/loan-plan';
 
 export { planLoan, todayISO } from '@/lib/domain/loan-plan';
@@ -42,7 +41,7 @@ export interface CreateLoanResult {
   alreadyExecuted?: boolean;
   plan?: Extract<LoanPlan, { ok: true }>;
   error?: string;
-  errorType?: 'validation' | 'subscription' | 'database';
+  errorType?: 'validation' | 'database';
 }
 
 export async function createLoanContract(supabase: SupabaseClient, input: CreateLoanInput, now: Date = new Date()): Promise<CreateLoanResult> {
@@ -52,11 +51,10 @@ export async function createLoanContract(supabase: SupabaseClient, input: Create
 
   const { data, error } = await supabase.rpc('create_loan_contract', { p_payload: buildLoanPayload(input, plan) });
   if (error) {
-    const subscription = error.hint === 'SUBSCRIPTION_INACTIVE' || error.message.includes('Assinatura inativa');
     return {
       success: false,
-      error: subscription ? writeDeniedMessage('expired') : 'Não consegui salvar o empréstimo. Nada foi gravado.',
-      errorType: subscription ? 'subscription' : 'database',
+      error: 'Não consegui salvar o empréstimo. Nada foi gravado.',
+      errorType: 'database',
     };
   }
   const res = data as { loan_contract_id: string; receivable_id: string; already_executed?: boolean };

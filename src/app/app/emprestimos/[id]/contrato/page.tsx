@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireSession } from '@/lib/auth/session';
-import { getLoanDetail, getProfile } from '@/lib/domain/app-data';
+import { getLoanDetail, getStoreSettings } from '@/lib/domain/app-data';
 import { getLoanDocument, interestDescription, type LoanDocument } from '@/lib/loan-document';
 import { formatBRL, formatDate } from '@/lib/format';
 import { LoanDocumentActions } from '@/components/app/loan-document-actions';
@@ -12,23 +12,23 @@ export const metadata: Metadata = { title: 'Contrato de empréstimo' };
 
 export default async function LoanDocumentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ version?: string }> }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const { supabase, user } = await requireSession();
-  const loan = await getLoanDetail(supabase, user.id, id);
+  const { supabase } = await requireSession();
+  const loan = await getLoanDetail(supabase, id);
   if (!loan) notFound();
-  const [profile, customerResult, versionsResult] = await Promise.all([
-    getProfile(supabase, user.id, user.email ?? ''),
-    supabase.from('customers').select('name, document, address, phone').eq('user_id', user.id).eq('id', loan.customerId).maybeSingle(),
-    supabase.from('loan_contract_documents').select('version').eq('user_id', user.id).eq('loan_contract_id', id).order('version', { ascending: false }),
+  const [store, customerResult, versionsResult] = await Promise.all([
+    getStoreSettings(supabase),
+    supabase.from('customers').select('name, document, address, phone').eq('id', loan.customerId).maybeSingle(),
+    supabase.from('loan_contract_documents').select('version').eq('loan_contract_id', id).order('version', { ascending: false }),
   ]);
   const customer = customerResult.data;
   if (!customer) notFound();
   const version = Number(query.version);
-  const stored = await getLoanDocument(supabase, user.id, id, Number.isInteger(version) && version > 0 ? version : undefined);
+  const stored = await getLoanDocument(supabase, id, Number.isInteger(version) && version > 0 ? version : undefined);
   if (query.version && !stored) notFound();
   const latestVersion = versionsResult.data?.[0]?.version ?? 0;
   const draft: LoanDocument = {
     id: '', loan_contract_id: id, version: 0, issued_at: '', signature_status: 'unsigned',
-    creditor_snapshot: { name: profile.fullName, business_name: profile.businessName, document: profile.document ?? '', address: profile.address ?? '', phone: profile.phone },
+    creditor_snapshot: { name: store.name, business_name: null, document: store.document ?? '', address: store.address ?? '', phone: store.phone },
     debtor_snapshot: { name: customer.name, document: customer.document ?? '', address: customer.address ?? '', phone: customer.phone },
     financial_snapshot: { contract_number: id, start_date: loan.startDate, principal_amount: loan.principal, interest_type: loan.interestType, interest_rate: loan.interestRate, interest_amount: loan.interestAmount, total_amount: loan.total, installments_count: loan.installmentsCount, installments: loan.installments.map((i) => ({ number: i.number, amount: i.originalValue, due_date: i.dueDate })) },
     terms_snapshot: { notes: loan.notes },
@@ -36,7 +36,7 @@ export default async function LoanDocumentPage({ params, searchParams }: { param
   const doc = stored ?? draft;
   const validDocument = (value: string | null) => !!value && /^[0-9./-]+$/.test(value) && [11, 14].includes(value.replace(/\D/g, '').length);
   const missing = [
-    !profile.fullName && 'nome do credor', !validDocument(profile.document) && 'CPF/CNPJ do credor', !profile.address && 'endereço do credor',
+    !store.name && 'nome da loja', !validDocument(store.document) && 'CPF/CNPJ da loja', !store.address && 'endereço da loja',
     !customer.name && 'nome do devedor', !validDocument(customer.document) && 'CPF/CNPJ do devedor', !customer.address && 'endereço do devedor',
   ].filter(Boolean) as string[];
   const c = doc.creditor_snapshot;
@@ -46,7 +46,7 @@ export default async function LoanDocumentPage({ params, searchParams }: { param
 
   return <div className="mx-auto max-w-3xl">
     <div className="print:hidden"><PageHeader title="Contrato de empréstimo" back={`/app/emprestimos/${id}`} /></div>
-    {missing.length ? <p className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-amber-100 print:hidden">Faltam dados para completar o contrato: {missing.join(', ')}. Complete o <Link href="/app/conta" className="underline">perfil</Link> e o <Link href={`/app/clientes/${loan.customerId}/editar`} className="underline">cadastro do cliente</Link>.</p> : null}
+    {missing.length ? <p className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-amber-100 print:hidden">Faltam dados para completar o contrato: {missing.join(', ')}. Complete os <Link href="/app/conta" className="underline">dados da loja</Link> e o <Link href={`/app/clientes/${loan.customerId}/editar`} className="underline">cadastro do cliente</Link>.</p> : null}
     {!stored ? <p className="mb-4 rounded-xl border border-sky-400/30 bg-sky-500/10 p-4 text-sky-100 print:hidden">Prévia com dados atuais. Emita o contrato para guardar uma versão que não muda com edições futuras.</p> : null}
     <LoanDocumentActions loanId={id} issued={!!stored} canIssue={missing.length === 0} version={stored?.version} />
     {latestVersion > 1 ? <div className="mt-3 flex flex-wrap gap-2 text-sm print:hidden">Versões: {versionsResult.data?.map((v) => <Link key={v.version} href={`?version=${v.version}`} className="text-emerald-300 underline">{v.version}</Link>)}</div> : null}

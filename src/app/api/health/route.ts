@@ -9,6 +9,5 @@ export async function GET() {
     status: healthy ? 'ok' : 'degraded',
     version: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 8) || process.env.NEXT_PUBLIC_APP_VERSION || 'local',
     database: healthy ? 'ok' : 'unavailable',
-    billing: process.env.BILLING_PROVIDER && process.env.ASAAS_API_KEY && process.env.ASAAS_WEBHOOK_TOKEN ? 'configured' : 'unconfigured',
   }, { status: healthy ? 200 : 503, headers: { 'cache-control': 'no-store' } });
 }

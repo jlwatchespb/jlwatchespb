@@ -11,8 +11,8 @@ import { VoiceButton } from '@/components/voice/voice-provider';
 export const metadata: Metadata = { title: 'Estoque' };
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<{ filtro?: string }> }) {
-  const { supabase, user } = await requireSession();
-  const [{ filtro }, items] = await Promise.all([searchParams, listStock(supabase, user.id)]);
+  const { supabase } = await requireSession();
+  const [{ filtro }, items] = await Promise.all([searchParams, listStock(supabase)]);
   const inStock = items.filter((i) => ['disponivel', 'reservado', 'em_preparacao'].includes(i.status));
   const totalCost = inStock.reduce((acc, i) => acc + i.totalCost, 0);
 

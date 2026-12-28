@@ -9,8 +9,8 @@ import { VoiceButton } from '@/components/voice/voice-provider';
 export const metadata: Metadata = { title: 'Negócios' };
 
 export default async function DealsPage() {
-  const { supabase, user } = await requireSession();
-  const deals = await listDeals(supabase, user.id);
+  const { supabase } = await requireSession();
+  const deals = await listDeals(supabase);
   return (
     <div>
       <PageHeader title="Negócios" back="/app" />

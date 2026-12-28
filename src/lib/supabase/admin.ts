@@ -1,6 +1,7 @@
 // src/lib/supabase/admin.ts
-// Cliente service_role — SOMENTE no servidor, para rotinas sem sessão de usuário (webhook de billing).
-// Ignora RLS: nunca expor ao browser nem usar em fluxo iniciado pelo usuário.
+// Cliente service_role — SOMENTE no servidor, para rotinas sem sessão de usuário (saúde do serviço) e para a
+// gestão de usuários, sempre depois de conferir que quem pediu é um usuário ativo.
+// Ignora RLS: nunca expor ao browser.
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 

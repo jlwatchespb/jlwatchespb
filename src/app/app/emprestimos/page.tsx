@@ -11,8 +11,8 @@ import { VoiceButton } from '@/components/voice/voice-provider';
 export const metadata: Metadata = { title: 'Empréstimos' };
 
 export default async function LoansPage() {
-  const { supabase, user } = await requireSession();
-  const loans = await listLoans(supabase, user.id);
+  const { supabase } = await requireSession();
+  const loans = await listLoans(supabase);
   const open = loans.filter((l) => l.balance > 0);
   const totalOpen = open.reduce((acc, l) => acc + l.balance, 0);
 

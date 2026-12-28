@@ -9,8 +9,8 @@ export const metadata: Metadata = { title: 'Editar mercadoria' };
 
 export default async function EditItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase, user } = await requireSession();
-  const detail = await getItemDetail(supabase, user.id, id);
+  const { supabase } = await requireSession();
+  const detail = await getItemDetail(supabase, id);
   if (!detail) notFound();
   const { item } = detail;
   const editable = ['disponivel', 'reservado', 'em_preparacao'].includes(item.status);
@@ -20,7 +20,6 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
       <PageHeader title="Editar mercadoria" back={`/app/estoque/${id}`} />
       {editable ? (
         <ItemForm
-          userId={user.id}
           initial={{
             id: item.id,
             name: item.name,

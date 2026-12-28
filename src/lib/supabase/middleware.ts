@@ -4,7 +4,7 @@
 import { createServerClient, type SetAllCookies } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { guardRedirect } from '@/lib/auth/redirects';
-import { isInvalidSessionError, isSupabaseSessionCookie } from '@/lib/auth/invalid-session';
+import { isBannedUserError, isInvalidSessionError, isSupabaseSessionCookie } from '@/lib/auth/invalid-session';
 
 export async function updateSession(request: NextRequest) {
   const hadSessionCookie = request.cookies.getAll().some(({ name }) => isSupabaseSessionCookie(name));
@@ -57,8 +57,9 @@ export async function updateSession(request: NextRequest) {
     });
   }
 
-  // Proteção de rotas: /app/* exige sessão; /login e /cadastro com sessão vão para /app
-  const target = guardRedirect(request.nextUrl.pathname, request.nextUrl.search, !!user);
+  // Proteção de rotas: /app/* exige sessão; /login com sessão vai para /app
+  const guarded = guardRedirect(request.nextUrl.pathname, request.nextUrl.search, !!user);
+  const target = guarded && isBannedUserError(authError) ? '/acesso-desativado' : guarded;
   if (target) {
     const redirectResponse = NextResponse.redirect(new URL(target, request.url));
     // Mantém cookies de sessão renovados nesta mesma requisição

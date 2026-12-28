@@ -7,8 +7,8 @@ import { PageHeader } from '@/components/ui/layout';
 export const metadata: Metadata = { title: 'Para completar' };
 
 export default async function PendingPage() {
-  const { supabase, user } = await requireSession();
-  const [customers, items] = await Promise.all([listCustomers(supabase, user.id), listStock(supabase, user.id)]);
+  const { supabase } = await requireSession();
+  const [customers, items] = await Promise.all([listCustomers(supabase), listStock(supabase)]);
   const provisionalCustomers = customers.filter((c) => c.isProvisional);
   const costPending = items.filter((i) => i.costPending);
   const provisionalItems = items.filter((i) => i.isProvisional);

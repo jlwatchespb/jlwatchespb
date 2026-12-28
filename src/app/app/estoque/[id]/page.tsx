@@ -17,11 +17,11 @@ const statusTone = { available: 'emerald', trade_in: 'sky', reserved: 'amber', s
 
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase, user } = await requireSession();
-  const detail = await getItemDetail(supabase, user.id, id);
+  const { supabase } = await requireSession();
+  const detail = await getItemDetail(supabase, id);
   if (!detail) notFound();
   const { item } = detail;
-  const stock = item.isProvisional ? await listAvailableItemOptions(supabase, user.id) : [];
+  const stock = item.isProvisional ? await listAvailableItemOptions(supabase) : [];
   const inStock = item.status === 'disponivel' || item.status === 'reservado';
   const attrs = [
     ['Marca', item.brand],

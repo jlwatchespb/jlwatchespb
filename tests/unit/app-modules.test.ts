@@ -16,6 +16,7 @@ import { buildCustomerTimeline, debtLabel, installmentState, itemStatusView, tim
 import { assistantView, dispatchAssistantAction } from '../../src/lib/voice/assistant-view';
 import { applyScreenContext, parseScreenContext } from '../../src/lib/ai/screen-context';
 import { emptyContext } from '../../src/lib/ai/context_manager';
+import { isBannedUserError, isInvalidSessionError } from '../../src/lib/auth/invalid-session';
 import { guardRedirect, isPublicPath, safeNextPath } from '../../src/lib/auth/redirects';
 import { validateCustomerInput } from '../../src/lib/domain/customers';
 import { validateCost, validateItemInput, itemTotalCost } from '../../src/lib/domain/items';
@@ -226,7 +227,7 @@ test('histórico do cliente: vendas, trocas, empréstimos, pagamentos, abatiment
 
 // ------------------------------------------------------------------ AssistantResponse → tela
 
-test('AssistantResponse: executed com desfazer, answered, needs_input com candidatos e com Sim/Não, erro de assinatura', () => {
+test('AssistantResponse: executed com desfazer, answered, needs_input com candidatos e com Sim/Não, erro sem nova tentativa', () => {
   const done = assistantView({ status: 'executed', message: 'Pronto. Registrei R$ 500 do Carlos. Ainda faltam R$ 1.500.', undoAvailable: true, operationId: 'op1', operationType: 'payment' });
   assert.deepStrictEqual([done.tone, done.title, done.message, done.undoOperationId, done.refresh], ['success', 'Pronto', 'Registrei R$ 500 do Carlos. Ainda faltam R$ 1.500.', 'op1', true]);
   const noUndo = assistantView({ status: 'executed', message: 'Pronto. Venda registrada.', undoAvailable: false, operationId: 'd1' });
@@ -244,15 +245,11 @@ test('AssistantResponse: executed com desfazer, answered, needs_input com candid
     { label: 'Não', action: 'submit_answer', value: 'não' },
   ] } });
   assert.deepStrictEqual(confirm.choices.map((c) => c.action === 'submit_answer' ? c.value : null), ['sim', 'não']);
-  const sub = assistantView({ status: 'error', message: 'Seu teste acabou.', retryable: false, code: 'subscription_required' });
-  assert.ok(sub.subscriptionCta && !sub.retry);
-  const free = assistantView({ status: 'error', message: 'Limite de clientes do Free.', retryable: false, code: 'plan_customer_limit' });
-  assert.deepStrictEqual([free.title, free.subscriptionCta, free.retry], ['Limite do Free', true, false]);
-  const voiceFree = assistantView({ status: 'error', message: 'Cota de voz do Free.', retryable: false, code: 'plan_voice_limit' });
-  assert.deepStrictEqual([voiceFree.subscriptionCta, voiceFree.retry], [true, false]);
+  const denied = assistantView({ status: 'error', message: 'Não achei esse cliente.', retryable: false, code: 'not_found' });
+  assert.strictEqual(denied.retry, false);
   assert.ok(assistantView({ status: 'error', message: 'x', retryable: true, code: 'rate_limited' }).retry);
   assert.strictEqual(assistantView(undefined).tone, 'error');
-  for (const v of [done, who, confirm, sub]) assert.ok(!/STT|LLM|RPC|Structured/i.test(`${v.title} ${v.message}`));
+  for (const v of [done, who, confirm, denied]) assert.ok(!/STT|LLM|RPC|Structured/i.test(`${v.title} ${v.message}`));
 });
 
 test('ações binárias da regra e da execução seguem destinos diferentes', () => {
@@ -304,20 +301,20 @@ function fakeSupabase(rows: Record<string, Record<string, unknown> | null>): Sup
   } as unknown as SupabaseClient;
 }
 
-test('tela do Carlos: "ele" vira customerId = Carlos; dívida de outra conversa é descartada; ID de outro usuário é ignorado', async () => {
+test('tela do Carlos: "ele" vira customerId = Carlos; dívida de outra conversa é descartada; ID sem acesso é ignorado', async () => {
   const base = { ...emptyContext('u'), lastCustomer: { id: U2, name: 'Joana' }, lastReceivableId: 'rec-joana' };
-  const ctx = await applyScreenContext(fakeSupabase({ customers: { id: U1, name: 'Carlos' } }), 'u', base, { customerId: U1 });
+  const ctx = await applyScreenContext(fakeSupabase({ customers: { id: U1, name: 'Carlos' } }), base, { customerId: U1 });
   assert.deepStrictEqual(ctx.lastCustomer, { id: U1, name: 'Carlos', type: 'customer' });
   assert.strictEqual(ctx.lastReceivableId, undefined);
   assert.strictEqual(ctx.screenLabel, 'cliente Carlos');
 
   const loanCtx = await applyScreenContext(
     fakeSupabase({ loan_contracts: { id: U2, customer_id: U1, customers: { name: 'Carlos' }, receivables: [{ id: 'rec-loan' }] } }),
-    'u', emptyContext('u'), { loanContractId: U2 }
+    emptyContext('u'), { loanContractId: U2 }
   );
   assert.deepStrictEqual([loanCtx.lastCustomer?.id, loanCtx.lastReceivableId], [U1, 'rec-loan']);
 
-  const foreign = await applyScreenContext(fakeSupabase({}), 'u', base, { customerId: U1 });
+  const foreign = await applyScreenContext(fakeSupabase({}), base, { customerId: U1 });
   assert.deepStrictEqual(foreign.lastCustomer, base.lastCustomer, 'RLS não devolveu: contexto não muda');
 });
 
@@ -359,15 +356,21 @@ test('empréstimo por voz sem juros definido pergunta; com parcelas ditas não p
 
 // ------------------------------------------------------------------ proteção de rotas
 
-test('rotas: /app/* sem sessão → /login?next; login/cadastro com sessão → /app; recuperação de senha é pública', () => {
+test('sessão: usuário desativado ou apagado perde os cookies; falha de rede não derruba ninguém', () => {
+  assert.ok(isInvalidSessionError({ code: 'user_banned' }) && isBannedUserError({ code: 'user_banned' }));
+  assert.ok(isInvalidSessionError({ code: 'user_not_found' }) && !isBannedUserError({ code: 'user_not_found' }));
+  assert.ok(!isInvalidSessionError(new TypeError('fetch failed')) && !isBannedUserError(null));
+});
+
+test('rotas: /app/* sem sessão → /login?next; login com sessão → /app; recuperação de senha é pública', () => {
   assert.strictEqual(guardRedirect('/app/clientes', '?filtro=atrasados', false), '/login?next=%2Fapp%2Fclientes%3Ffiltro%3Datrasados');
   assert.strictEqual(guardRedirect('/app', '', false), '/login?next=%2Fapp');
   assert.strictEqual(guardRedirect('/login', '', true), '/app');
-  assert.strictEqual(guardRedirect('/cadastro', '', true), '/app');
   assert.strictEqual(guardRedirect('/app/estoque', '', true), null);
-  for (const p of ['/', '/login', '/cadastro', '/esqueci-senha', '/redefinir-senha', '/auth/callback', '/api/voice/process']) assert.ok(isPublicPath(p), p);
+  for (const p of ['/', '/login', '/acesso-desativado', '/esqueci-senha', '/redefinir-senha', '/auth/callback', '/api/voice/process']) assert.ok(isPublicPath(p), p);
   assert.strictEqual(isPublicPath('/app'), false);
   assert.strictEqual(isPublicPath('/loginx'), false);
+  assert.strictEqual(isPublicPath('/cadastro'), false, 'não existe cadastro público');
 });
 
 test('next só aceita rotas internas do app (sem open redirect)', () => {

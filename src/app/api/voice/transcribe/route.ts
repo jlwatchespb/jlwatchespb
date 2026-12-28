@@ -1,6 +1,6 @@
 // src/app/api/voice/transcribe/route.ts
 // Endpoint de transcrição (STT) + processamento do comando.
-// Ordem: autenticação → assinatura → rate limit → validação do áudio → STT → pipeline de voz
+// Ordem: autenticação → usuário ativo → rate limit → validação do áudio → STT → pipeline de voz
 // → telemetria estruturada. Áudio bruto e chaves nunca são persistidos nem logados.
 
 import { NextResponse } from 'next/server';
@@ -98,7 +98,7 @@ export async function POST(request: Request) {
   const requestStart = Date.now();
 
   try {
-    // 1-3. Autenticação, assinatura e rate limit ANTES de qualquer consumo de IA
+    // 1-3. Autenticação, usuário ativo e rate limit ANTES de qualquer consumo de IA
     const guard = await guardVoiceRequest();
     if (!guard.ok) return guard.response;
     const { supabase, user } = guard;

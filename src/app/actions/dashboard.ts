@@ -19,9 +19,7 @@ export async function getDashboardSummaryAction(): Promise<{ indicators?: Dashbo
     }
 
     // 1. Tentar obter diretamente pela procedure otimizada no PostgreSQL
-    const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_indicators', {
-      p_user_id: user.id,
-    });
+    const { data: rpcData, error: rpcError } = await supabase.rpc('get_dashboard_indicators');
 
     if (!rpcError && rpcData && rpcData.length > 0) {
       const row = rpcData[0];
@@ -37,9 +35,9 @@ export async function getDashboardSummaryAction(): Promise<{ indicators?: Dashbo
 
     // 2. Fallback determinístico caso o RPC ainda não esteja carregado
     const [instRes, itemsRes, dealsRes] = await Promise.all([
-      supabase.from('installments').select('*').eq('user_id', user.id),
-      supabase.from('items').select('*, item_costs(*)').eq('user_id', user.id),
-      supabase.from('deals').select('*').eq('user_id', user.id).eq('status', 'concluida'),
+      supabase.from('installments').select('*'),
+      supabase.from('items').select('*, item_costs(*)'),
+      supabase.from('deals').select('*').eq('status', 'concluida'),
     ]);
 
     const installments = (instRes.data || []) as Installment[];

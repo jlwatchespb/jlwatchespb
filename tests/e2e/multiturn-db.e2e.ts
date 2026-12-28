@@ -9,7 +9,7 @@
 // para provar que nenhum pagamento cai na dívida errada.
 
 import assert from 'assert';
-import { createTestUser, run, seedCustomer, seedItem, test, TestUser } from './helpers';
+import { cleanupTestUsers, createTestUser, run, seedCustomer, seedItem, test, TestUser } from './helpers';
 import { runVoicePipeline, VoiceProcessResult } from '../../src/lib/ai/orchestrator';
 import { interpretVoiceCommandWithLLM, InterpretMode } from '../../src/lib/ai/interpret';
 import { isLLMConfigured } from '../../src/lib/ai/provider';
@@ -269,6 +269,7 @@ test('Pagamento acima do saldo pergunta antes e não grava', async () => {
 
 for (const answer of ['sim', 'não'] as const) {
   test(`Empréstimo em quatro turnos preserva primeira data e conclui após ${answer}`, async () => {
+    await cleanupTestUsers(); // loja zerada: os cenários anteriores também têm João e motos
     const borrower = await createTestUser(answer === 'sim' ? 'schedule-yes' : 'schedule-no');
     const now = new Date('2026-09-29T12:00:00Z');
     const speak = (text: string) => runVoicePipeline(text, {
@@ -314,6 +315,7 @@ for (const answer of ['sim', 'não'] as const) {
 }
 
 test('Venda parcelada retoma a primeira data e executa após confirmar a regra mensal', async () => {
+  await cleanupTestUsers();
   const seller = await createTestUser('schedule-sale');
   await seedItem(seller, 'Moto Yamaha Fazer', 1000);
   const now = new Date('2026-09-29T12:00:00Z');

@@ -5,7 +5,7 @@ o formato das respostas e o que ainda precisa ser criado. O front **não** inter
 técnicas: toda resposta de voz vem no contrato `AssistantResponse`, com `message` pronta para mostrar e falar.
 
 Autenticação: cookie de sessão do Supabase (`@supabase/ssr`). Rotas `/api/*` respondem 401 sem sessão.
-Escrita exige assinatura válida; leitura nunca é bloqueada por cobrança.
+Leitura e escrita exigem usuário ativo (`profiles.is_active`). Ver `loja_unica_multiusuario.md`.
 
 ## Contrato comum: `AssistantResponse`
 
@@ -18,7 +18,7 @@ type AssistantResponse =
   | { status: 'answered'; message: string }                                   // consulta, nada gravado
   | { status: 'needs_input'; message: string; field?: string; candidates?: { id: string; label: string; detail?: string }[] }
   | { status: 'error'; message: string; retryable: boolean;
-      code: 'subscription_required' | 'unauthenticated' | 'rate_limited' | 'not_found' | 'validation' | 'provider_unavailable' | 'internal' };
+      code: 'unauthenticated' | 'rate_limited' | 'not_found' | 'validation' | 'provider_unavailable' | 'internal' };
 ```
 
 Como o front reage:
@@ -28,7 +28,6 @@ Como o front reage:
 | `executed` | toast verde + botão **Desfazer** se `undoAvailable` | falar `message` |
 | `answered` | card de resposta | falar `message` |
 | `needs_input` | manter o microfone aberto; se houver `candidates`, mostrar botões com `label` (tocar = falar o label) | falar `message` |
-| `error` + `subscription_required` | CTA de assinatura (tela Billing) | falar `message` |
 | `error` + `retryable` | botão "tentar de novo" | falar `message` |
 
 A conversa é contínua: a próxima fala responde à pergunta pendente (valor que faltou, escolha entre
@@ -61,7 +60,6 @@ renegociação (juntar parcelas em novo parcelamento), desfazer pagamento/abatim
 | Dado | Fonte | Observação |
 | :--- | :--- | :--- |
 | Na rua, Atrasado, Em mercadoria, Ganhou no mês | server action `getDashboardSummaryAction()` → `{ indicators: { naRua, atrasado, emMercadoria, quantoGanhouMes } }` | RPC `get_dashboard_indicators` (INVOKER) |
-| Status do trial / CTA | `GET /api/billing/status` | ver Billing |
 | Microfone | Voice interaction | |
 
 ## Customers
@@ -109,32 +107,14 @@ Formulário e voz executam o mesmo domínio (`DealCommand` → executor → RPC 
 Regras que o front deve refletir: parcela `renegotiated` aparece no histórico, nunca como aberta;
 pagamento maior que o saldo é recusado; estorno é um lançamento negativo ligado ao original.
 
-## Billing
-
-`GET /api/billing/status`:
-
-```json
-{ "status": "trialing|active|past_due|canceled|expired|blocked|missing|unknown",
-  "canWrite": true, "reason": "trial", "message": null,
-  "trialEndsAt": "…", "trialDaysRemaining": 5, "currentPeriodEnd": null, "graceUntil": null,
-  "cancelAtPeriodEnd": false,
-  "plan": { "name": "FigoCRM", "priceCents": 2490, "currency": "BRL", "interval": "month" },
-  "checkoutAvailable": false }
-```
-
-- `canWrite: false` → mostrar `message` + CTA. Dados continuam visíveis.
-- `checkoutAvailable: false` enquanto nenhum gateway estiver configurado (`BILLING_PROVIDER`).
-- `POST /api/billing/checkout` exige sessão, usa `BillingProvider.createCheckout` e responde 503 enquanto não houver provider configurado.
-  Cancelamento/reativação dependem do adapter real. A ativação só acontece por webhook autenticado — nunca pelo redirect de sucesso.
-
 ## Account
 
 | Ação | Fonte |
 | :--- | :--- |
-| Login / cadastro / sair | `signInAction`, `signUpAction`, `signOutAction` |
-| Editar nome/telefone/segmento | update direto em `profiles` (só essas colunas são editáveis) |
+| Login / sair | `signInAction`, `signOutAction` |
+| Criar, desativar e trocar senha de usuário | `src/app/actions/team.ts` (tela `/app/usuarios`) |
+| Editar nome/telefone | update direto em `profiles` (só essas colunas são editáveis) |
 | Reset de senha | **a criar no front**: `supabase.auth.resetPasswordForEmail` + tela de nova senha (`updateUser`) — fluxo validado em `tests/e2e/auth.e2e.ts` |
-| Excluir conta | **a criar** (exclusão em cascata a partir de `auth.users`) |
 
 ## Atualização — ciclo "módulos com atalhos" (23/09/2026)
 
@@ -153,7 +133,7 @@ Itens que estavam "a criar" e agora existem (detalhes em `relatorio_modulos_app_
 | Reset de senha | `/esqueci-senha` → e-mail → `/auth/callback` → `/redefinir-senha` |
 | Cliente / mercadoria | `saveCustomerAction`, `createItemFormAction`, `updateItemFormAction`, `addItemCostFormAction`, `removeItemCostAction`, `setItemStatusAction` |
 
-Continuam pendentes: exclusão de conta, desfazer negócio inteiro, checkout de assinatura.
+Continua pendente: desfazer negócio inteiro.
 
 ### Avulsos (voz não fica refém de cadastro)
 

@@ -3,7 +3,6 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { assertWritePermission } from '@/lib/subscription';
 import { Customer } from '@/types/domain';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
 import { createCustomer, CustomerInput, CustomerRecord, mergeProvisionalCustomer, updateCustomer } from '@/lib/domain/customers';
@@ -24,8 +23,6 @@ export async function createCustomerAction(input: CreateCustomerInput): Promise<
       return { error: 'Usuário não autenticado.' };
     }
 
-    await assertWritePermission(user.id);
-
     if (!input.name || input.name.trim().length === 0) {
       return { error: 'O nome do cliente é obrigatório.' };
     }
@@ -34,7 +31,6 @@ export async function createCustomerAction(input: CreateCustomerInput): Promise<
     const { data: existing } = await supabase
       .from('customers')
       .select('*')
-      .eq('user_id', user.id)
       .ilike('name', input.name.trim())
       .maybeSingle();
 
@@ -63,7 +59,6 @@ export async function getCustomersAction(): Promise<{ customers: Customer[]; err
     const { data, error } = await supabase
       .from('customers')
       .select('*')
-      .eq('user_id', user.id)
       .order('name', { ascending: true });
 
     if (error) {

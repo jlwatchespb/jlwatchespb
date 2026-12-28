@@ -3,23 +3,38 @@
 import { useActionState, useTransition } from 'react';
 import { LogOut } from 'lucide-react';
 import { signOutAction, updatePasswordAction, updateProfileAction, type AuthState } from '@/app/auth/actions';
+import { updateStoreAction } from '@/app/actions/team';
 import { Alert } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
 import { TextField } from '@/components/ui/form';
 
-export function ProfileForm({ fullName, phone, businessName, document, address }: { fullName: string; phone: string | null; businessName: string | null; document: string | null; address: string | null }) {
+export function ProfileForm({ fullName, phone }: { fullName: string; phone: string | null }) {
   const [state, action, pending] = useActionState<AuthState | null, FormData>(updateProfileAction, null);
   return (
     <form action={action} className="space-y-4">
       <TextField label="Nome" name="fullName" required defaultValue={fullName} autoComplete="name" />
       <TextField label="Telefone" name="phone" type="tel" defaultValue={phone ?? ''} autoComplete="tel" />
-      <TextField label="Nome do negócio" name="businessName" defaultValue={businessName ?? ''} autoComplete="organization" />
-      <TextField label="CPF/CNPJ do credor" name="document" defaultValue={document ?? ''} inputMode="numeric" hint="Usado apenas nos contratos de empréstimo" />
-      <TextField label="Endereço do credor" name="address" defaultValue={address ?? ''} autoComplete="street-address" />
       {state?.error ? <Alert>{state.error}</Alert> : null}
       {state?.success ? <Alert tone="success">{state.message}</Alert> : null}
       <Button type="submit" variant="secondary" className="w-full" loading={pending}>
         Salvar dados
+      </Button>
+    </form>
+  );
+}
+
+export function StoreForm({ name, document, address, phone }: { name: string; document: string | null; address: string | null; phone: string | null }) {
+  const [state, action, pending] = useActionState<AuthState | null, FormData>(updateStoreAction, null);
+  return (
+    <form action={action} className="space-y-4">
+      <TextField label="Nome da loja" name="name" required maxLength={120} defaultValue={name} autoComplete="organization" />
+      <TextField label="CPF/CNPJ" name="document" defaultValue={document ?? ''} inputMode="numeric" />
+      <TextField label="Endereço" name="address" maxLength={300} defaultValue={address ?? ''} autoComplete="street-address" />
+      <TextField label="Telefone" name="phone" type="tel" defaultValue={phone ?? ''} autoComplete="tel" />
+      {state?.error ? <Alert>{state.error}</Alert> : null}
+      {state?.success ? <Alert tone="success">{state.message}</Alert> : null}
+      <Button type="submit" variant="secondary" className="w-full" loading={pending}>
+        Salvar dados da loja
       </Button>
     </form>
   );

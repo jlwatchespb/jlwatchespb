@@ -16,10 +16,10 @@ export const metadata: Metadata = { title: 'Início' };
 export default async function HomePage() {
   const { supabase, user } = await requireSession();
   const [profile, indicators, review, customers, items, sales] = await Promise.all([
-    getProfile(supabase, user.id, user.email ?? ''), getDashboard(supabase, user.id), getReviewCounts(supabase, user.id),
-    supabase.from('customers').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
-    supabase.from('items').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
-    supabase.from('deals').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('deal_type', 'venda'),
+    getProfile(supabase, user.id, user.email ?? ''), getDashboard(supabase), getReviewCounts(supabase),
+    supabase.from('customers').select('id', { count: 'exact', head: true }),
+    supabase.from('items').select('id', { count: 'exact', head: true }),
+    supabase.from('deals').select('id', { count: 'exact', head: true }).eq('deal_type', 'venda'),
   ]);
   const reviewTotal = review.provisionalCustomers + review.provisionalItems + review.costPending;
   const name = firstName(profile.fullName);

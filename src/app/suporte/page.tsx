@@ -14,6 +14,5 @@ export default function SupportPage() {
       <p>WhatsApp: <a className="text-emerald-300 underline" href={`https://wa.me/${SUPPORT_WHATSAPP}`}>{SUPPORT_WHATSAPP_DISPLAY}</a></p>
     </div>
     <p className="mt-6">Encontrou um problema? <Link href="/app/conta#feedback" className="text-emerald-300 underline">Envie um relato pela sua conta</Link>.</p>
-    <p className="mt-6 text-sm">Para questões sobre dados pessoais, consulte a <Link href="/privacidade" className="text-emerald-300 underline">Política de Privacidade</Link>.</p>
   </main>;
 }

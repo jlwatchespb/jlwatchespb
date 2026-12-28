@@ -2,9 +2,9 @@
 // Regras puras de proteção de rotas (usadas pelo proxy e testadas sem servidor).
 
 /** Rotas de entrada: quem já está logado vai direto para /app. */
-const AUTH_ONLY = ['/login', '/cadastro'];
+const AUTH_ONLY = ['/login'];
 /** Rotas públicas conhecidas; APIs validam a própria sessão. */
-const PUBLIC_PREFIXES = ['/login', '/cadastro', '/esqueci-senha', '/redefinir-senha', '/termos', '/privacidade', '/suporte', '/auth/', '/api/'];
+const PUBLIC_PREFIXES = ['/login', '/acesso-desativado', '/esqueci-senha', '/redefinir-senha', '/suporte', '/auth/', '/api/'];
 
 const matches = (pathname: string, route: string) =>
   route.endsWith('/') ? pathname.startsWith(route) : pathname === route || pathname.startsWith(`${route}/`);
@@ -16,7 +16,7 @@ export function isPublicPath(pathname: string): boolean {
 /**
  * Para onde redirecionar (ou null para seguir):
  *   não autenticado em rota privada → /login?next=<rota do app>
- *   autenticado em /login ou /cadastro → /app
+ *   autenticado em /login → /app
  */
 export function guardRedirect(pathname: string, search: string, authenticated: boolean): string | null {
   if (!authenticated && matches(pathname, '/app')) {

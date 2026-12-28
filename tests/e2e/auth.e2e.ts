@@ -1,19 +1,46 @@
 // tests/e2e/auth.e2e.ts
-// Fase 2: rotinas de autenticação continuam funcionando após o hardening (cadastro → perfil + trial,
-// login, senha errada, reset de senha). O reset usa link de recuperação gerado pelo admin, sem enviar e-mail.
+// Autenticação: conta nova nasce sem acesso, login, senha errada, desativação e reset de senha. O reset usa link de recuperação gerado pelo admin, sem enviar e-mail.
 // A proteção contra senhas vazadas (HaveIBeenPwned) é configuração do Auth no painel — ver relatório.
 
 import assert from 'assert';
-import { adminClient, anonClient, createTestUser, run, sql, test, TestUser } from './helpers';
+import { adminClient, anonClient, createTestUser, run, test, TestUser } from './helpers';
 
 let user: TestUser;
 
-test('cadastro cria perfil e assinatura em trial pelo trigger do servidor', async () => {
+test('conta criada direto na API do Supabase nasce inativa e não consegue se ativar nem ver a loja', async () => {
+  const outsider = await createTestUser('auth-fora', { is_active: true, role: 'admin' }, { active: false });
+  const own = await outsider.client.from('profiles').select('id, is_active');
+  assert.deepStrictEqual(own.data, [{ id: outsider.id, is_active: false }], 'vê só o próprio perfil');
+  for (const change of [{ is_active: true }, { full_name: 'Outro' }]) {
+    const res = await outsider.client.from('profiles').update(change).eq('id', outsider.id).select('id');
+    assert.ok(res.error || res.data.length === 0, JSON.stringify(change));
+  }
+  assert.strictEqual((await outsider.client.rpc('is_active_member')).data, false);
+  assert.deepStrictEqual((await outsider.client.from('store_settings').select('name')).data, []);
+});
+
+test('usuário ativo não muda o próprio acesso nem o de um colega; pode corrigir o próprio nome', async () => {
   user = await createTestUser('auth');
-  const [profile] = await sql<{ n: number }>('SELECT count(*)::int AS n FROM profiles WHERE id = $1', [user.id]);
-  const [sub] = await sql<{ status: string }>('SELECT status FROM subscriptions WHERE user_id = $1', [user.id]);
-  assert.strictEqual(profile.n, 1);
-  assert.strictEqual(sub.status, 'trialing');
+  const colleague = await createTestUser('auth-colega');
+  assert.strictEqual((await user.client.from('profiles').update({ is_active: false }).eq('id', colleague.id)).error?.code, '42501');
+  const rename = await user.client.from('profiles').update({ full_name: 'Invadido' }).eq('id', colleague.id).select('id');
+  assert.deepStrictEqual(rename.data, []);
+  assert.ifError((await user.client.from('profiles').update({ full_name: 'Nome certo' }).eq('id', user.id)).error);
+  const team = await user.client.from('profiles').select('id').in('id', [user.id, colleague.id]);
+  assert.strictEqual(team.data?.length, 2, 'usuários ativos se veem');
+});
+
+test('desativar corta na hora quem já está logado e impede novo login; reativar devolve o acesso', async () => {
+  const member = await createTestUser('auth-sai');
+  const admin = adminClient();
+  assert.strictEqual((await member.client.from('store_settings').select('name')).data?.length, 1);
+  assert.ifError((await admin.from('profiles').update({ is_active: false }).eq('id', member.id)).error);
+  assert.ifError((await admin.auth.admin.updateUserById(member.id, { ban_duration: '876000h' })).error);
+  assert.deepStrictEqual((await member.client.from('store_settings').select('name')).data, [], 'sessão aberta perde os dados');
+  assert.ok((await anonClient().auth.signInWithPassword({ email: member.email, password: member.password })).error);
+  assert.ifError((await admin.auth.admin.updateUserById(member.id, { ban_duration: 'none' })).error);
+  assert.ifError((await admin.from('profiles').update({ is_active: true }).eq('id', member.id)).error);
+  assert.ifError((await anonClient().auth.signInWithPassword({ email: member.email, password: member.password })).error);
 });
 
 test('login com senha correta funciona e com senha errada falha', async () => {

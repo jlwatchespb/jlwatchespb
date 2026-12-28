@@ -16,7 +16,7 @@ Tanto a **interface visual** (botões, formulários, modais) quanto o **assisten
 
 ### 1.1 Checklist de Toda Ação
 1. **Autenticação:** Validar `auth.uid()` via sessão Supabase.
-2. **Assinatura:** Verificar se `subscription_status` permite operações de escrita (trial ativo ou assinatura paga).
+2. **Usuário ativo:** Conferir `profiles.is_active` (no banco: `is_active_member()`).
 3. **Validação de Schema:** Validar tipos e regras de domínio (ex: valores positivos, IDs válidos).
 4. **Validação Financeira:** Conferir equações de balanço (entradas = saídas).
 5. **Transação Atômica:** Executar todas as mutações no banco dentro de um bloco transacional (`BEGIN ... COMMIT`).

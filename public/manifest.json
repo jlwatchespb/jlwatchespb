@@ -1,14 +1,14 @@
 {
-  "name": "CRM Voz",
-  "short_name": "CRM Voz",
-  "description": "CRM de voz para vendas, parcelas, trocas e recebimentos.",
+  "name": "JL Watches",
+  "short_name": "JL Watches",
+  "description": "Vendas, estoque, parcelas e recebimentos da JL Watches.",
   "id": "/",
   "start_url": "/login",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#090d16",
-  "theme_color": "#090d16",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
   "icons": [
     {
       "src": "/icon-192.png",

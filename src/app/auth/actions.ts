@@ -1,6 +1,5 @@
 // src/app/auth/actions.ts
-// Server Actions de autenticação e conta: entrar, criar conta (perfil + trial de 7 dias criados pelo
-// trigger do banco), recuperar/alterar senha, editar perfil e sair.
+// Server Actions de autenticação e conta: entrar, recuperar/alterar senha, editar perfil e sair.
 'use server';
 
 import { headers } from 'next/headers';
@@ -24,6 +23,7 @@ function isConfigured(): boolean {
 function authMessage(raw: string | undefined): string {
   const m = (raw || '').toLowerCase();
   if (m.includes('invalid login credentials')) return 'E-mail ou senha incorretos.';
+  if (m.includes('banned')) return 'Seu acesso está desativado. Peça a um usuário da loja para reativar.';
   if (m.includes('email not confirmed')) return 'Confirme seu e-mail pelo link que enviamos antes de entrar.';
   if (m.includes('already registered') || m.includes('already been registered')) return 'Já existe uma conta com esse e-mail. Entre ou recupere a senha.';
   if (m.includes('password') && (m.includes('weak') || m.includes('pwned') || m.includes('leaked'))) {
@@ -57,40 +57,6 @@ export async function signInAction(prevState: AuthState | null, formData: FormDa
   if (error) return { error: authMessage(error.message) };
 
   redirect(next);
-}
-
-export async function signUpAction(prevState: AuthState | null, formData: FormData): Promise<AuthState> {
-  const fullName = String(formData.get('fullName') || '').trim();
-  const email = String(formData.get('email') || '').trim();
-  const password = String(formData.get('password') || '');
-  const phone = String(formData.get('phone') || '').trim();
-  const businessName = String(formData.get('businessName') || '').trim();
-
-  if (!fullName || !email || !password) return { error: 'Nome, e-mail e senha são obrigatórios.' };
-  if (!isConfigured()) return { error: 'Serviço de cadastro indisponível no momento.' };
-  const passwordError = await validateNewPassword(password);
-  if (passwordError) return { error: passwordError };
-
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      emailRedirectTo: `${await siteOrigin()}/auth/callback?next=/app`,
-      data: {
-        full_name: fullName.slice(0, 120),
-        phone: phone.slice(0, 30) || null,
-        business_name: businessName.slice(0, 120) || null,
-      },
-    },
-  });
-  if (error) return { error: authMessage(error.message) };
-
-  // Projeto com confirmação de e-mail: sem sessão até clicar no link
-  if (!data.session) {
-    return { success: true, message: 'Conta criada! Enviamos um link para o seu e-mail. Abra o link para entrar.' };
-  }
-  redirect('/app');
 }
 
 export async function requestPasswordResetAction(prevState: AuthState | null, formData: FormData): Promise<AuthState> {
@@ -128,22 +94,16 @@ export async function updatePasswordAction(prevState: AuthState | null, formData
 export async function updateProfileAction(prevState: AuthState | null, formData: FormData): Promise<AuthState> {
   const fullName = String(formData.get('fullName') || '').trim();
   const phone = String(formData.get('phone') || '').trim();
-  const businessName = String(formData.get('businessName') || '').trim();
-  const document = String(formData.get('document') || '').trim();
-  const address = String(formData.get('address') || '').trim();
   if (!fullName) return { error: 'Informe seu nome.' };
-  if (document && (!/^[0-9./-]+$/.test(document) || ![11, 14].includes(document.replace(/\D/g, '').length))) {
-    return { error: 'Informe um CPF com 11 dígitos ou CNPJ com 14 dígitos.' };
-  }
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: 'Sessão encerrada. Entre de novo.' };
 
-  // profiles só aceita UPDATE nessas colunas (assinatura vive em subscriptions)
+  // profiles só aceita UPDATE nessas colunas (acesso é gerenciado na tela Usuários)
   const { error } = await supabase
     .from('profiles')
-    .update({ full_name: fullName.slice(0, 120), phone: phone.slice(0, 30) || null, business_name: businessName.slice(0, 120) || null, document: document || null, address: address.slice(0, 300) || null })
+    .update({ full_name: fullName.slice(0, 120), phone: phone.slice(0, 30) || null })
     .eq('id', user.id);
   if (error) return { error: 'Não consegui salvar. Tente de novo.' };
   return { success: true, message: 'Dados salvos.' };

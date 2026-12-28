@@ -3,7 +3,6 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { assertWritePermission } from '@/lib/subscription';
 import { Item, ItemStatus, ItemCostCategory } from '@/types/domain';
 import { calculateCMV } from '@/lib/financial_engine';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
@@ -39,8 +38,6 @@ export async function createItemAction(input: CreateItemInput): Promise<{ item?:
     if (!user) {
       return { error: 'Usuário não autenticado.' };
     }
-
-    await assertWritePermission(user.id);
 
     if (!input.name || input.name.trim().length === 0) {
       return { error: 'O nome da mercadoria é obrigatório.' };
@@ -96,8 +93,6 @@ export async function addItemCostAction(input: {
       return { success: false, error: 'Não autenticado.' };
     }
 
-    await assertWritePermission(user.id);
-
     if (input.amount <= 0) {
       return { success: false, error: 'O valor do custo deve ser positivo.' };
     }
@@ -146,8 +141,7 @@ export async function getStockItemsAction(statusFilter?: ItemStatus[]): Promise<
 
     let query = supabase
       .from('items')
-      .select('*, item_costs(*)')
-      .eq('user_id', user.id);
+      .select('*, item_costs(*)');
 
     if (statusFilter && statusFilter.length > 0) {
       query = query.in('status', statusFilter);
@@ -211,7 +205,7 @@ export async function addItemCostFormAction(itemId: string, cost: ItemCostInput)
 export async function resolveItemCostAction(itemId: string, acquisitionCost: number): Promise<{ ok: true; profit?: number } | { ok: false; error: string }> {
   const session = await actionSession();
   if (!session) return { ok: false, error: NOT_AUTHENTICATED };
-  const res = await resolveItemCost(session.supabase, session.user.id, itemId, acquisitionCost, 'manual');
+  const res = await resolveItemCost(session.supabase, itemId, acquisitionCost, 'manual');
   return res.ok ? { ok: true, profit: res.deals[0]?.recognizedProfit } : res;
 }
 
@@ -237,7 +231,7 @@ export async function confirmProvisionalItemAction(
   const session = await actionSession();
   if (!session) return { ok: false, error: NOT_AUTHENTICATED };
   if (acquisitionCost !== undefined) {
-    const cost = await resolveItemCost(session.supabase, session.user.id, itemId, acquisitionCost, 'manual');
+    const cost = await resolveItemCost(session.supabase, itemId, acquisitionCost, 'manual');
     if (!cost.ok) return cost;
   }
   return confirmProvisionalItem(session.supabase, session.user.id, itemId, name);

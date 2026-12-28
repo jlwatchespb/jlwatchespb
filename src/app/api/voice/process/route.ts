@@ -1,6 +1,6 @@
 // src/app/api/voice/process/route.ts
 // Processamento de comando de voz já transcrito (texto).
-// Autenticação, assinatura e rate limit antes de qualquer chamada de LLM.
+// Autenticação, usuário ativo e rate limit antes de qualquer chamada de LLM.
 
 import { NextResponse } from 'next/server';
 import { runVoicePipeline, toHttpPayload } from '@/lib/ai/orchestrator';

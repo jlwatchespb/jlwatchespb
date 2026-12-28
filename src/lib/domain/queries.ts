@@ -23,12 +23,10 @@ export interface VoiceQueryResult {
  */
 export async function executeVoiceQuery(
   supabase: SupabaseClient,
-  userId: string,
   queryType: string,
   customerRef?: { id?: string; name?: string },
   context?: ConversationContext
 ): Promise<VoiceQueryResult> {
-  const user = { id: userId };
 
   try {
     switch (queryType) {
@@ -42,7 +40,7 @@ export async function executeVoiceQuery(
           };
         }
 
-        const custRes = await resolveCustomerReference(supabase, user.id, {
+        const custRes = await resolveCustomerReference(supabase, {
           id: customerRef?.id,
           name: customerRef?.name,
           context: context?.lastCustomer,
@@ -70,7 +68,6 @@ export async function executeVoiceQuery(
         const { data: recs } = await supabase
           .from('receivables')
           .select('balance')
-          .eq('user_id', user.id)
           .eq('customer_id', cust.id)
           .in('status', ['pending', 'partially_paid'])
           .gt('balance', 0);
@@ -94,7 +91,6 @@ export async function executeVoiceQuery(
         const { data: overdue } = await supabase
           .from('installments')
           .select('id, balance, due_date, receivables(customers(name))')
-          .eq('user_id', user.id)
           .lt('due_date', today)
           .in('status', ['pending', 'partially_paid', 'overdue'])
           .order('due_date', { ascending: true })
@@ -129,7 +125,6 @@ export async function executeVoiceQuery(
         const { data: recs } = await supabase
           .from('receivables')
           .select('balance')
-          .eq('user_id', user.id)
           .gt('balance', 0);
 
         const totalStreet = (recs || []).reduce((acc, r) => acc + Number(r.balance), 0);
@@ -147,7 +142,6 @@ export async function executeVoiceQuery(
         const { data: items } = await supabase
           .from('items')
           .select('acquisition_cost')
-          .eq('user_id', user.id)
           .eq('status', 'disponivel');
 
         const totalStock = (items || []).reduce((acc, i) => acc + Number(i.acquisition_cost), 0);
@@ -166,7 +160,6 @@ export async function executeVoiceQuery(
         const { data: nextInst } = await supabase
           .from('installments')
           .select('id, original_value, balance, due_date, receivables(customers(name))')
-          .eq('user_id', user.id)
           .gte('due_date', today)
           .in('status', ['pending', 'partially_paid'])
           .order('due_date', { ascending: true })

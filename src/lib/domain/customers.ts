@@ -1,11 +1,9 @@
 // src/lib/domain/customers.ts
 // Cadastro e edição de clientes. Usado pelas ações do formulário e pelos testes E2E com o mesmo cliente
-// Supabase do usuário (RLS + trigger de assinatura no banco).
+// Supabase do usuário (RLS no banco).
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getSubscriptionAccess, writeDeniedMessage } from '@/lib/subscription';
 import { normalizeName } from '@/lib/domain/entity-resolver';
-import { trackProductEvent } from '@/lib/analytics/events';
 
 export interface CustomerInput {
   name: string;
@@ -42,11 +40,6 @@ export function validateCustomerInput(input: CustomerInput): { ok: true; data: O
   return { ok: true, data: { name, phone, document, address: clean(input.address, 300), notes: clean(input.notes, 1000) } };
 }
 
-async function writeGuard(supabase: SupabaseClient): Promise<string | null> {
-  const access = await getSubscriptionAccess(supabase);
-  return access.canWrite ? null : writeDeniedMessage(access.reason);
-}
-
 export type CreateCustomerResult =
   | { ok: true; customer: CustomerRecord }
   | { ok: false; error: string; duplicate?: { id: string; name: string } };
@@ -64,15 +57,8 @@ export async function createCustomer(
   const valid = validateCustomerInput(input);
   if (!valid.ok) return valid;
 
-  const access = await getSubscriptionAccess(supabase);
-  if (!access.canWrite) return { ok: false, error: writeDeniedMessage(access.reason) };
-  if (!access.canCreateCustomer) {
-    await trackProductEvent(userId, 'free_customer_limit_reached');
-    return { ok: false, error: `Você atingiu o limite de ${access.customerLimit} clientes do Free. Assine o Pro para cadastrar mais.` };
-  }
-
   if (!options.allowDuplicate) {
-    const { data: same } = await supabase.from('customers').select('id, name').eq('user_id', userId).ilike('name', valid.data.name).limit(5);
+    const { data: same } = await supabase.from('customers').select('id, name').ilike('name', valid.data.name).limit(5);
     const duplicate = (same ?? []).find((c) => normalizeName(c.name) === normalizeName(valid.data.name));
     if (duplicate) return { ok: false, error: `Já existe um cliente chamado ${duplicate.name}.`, duplicate };
   }
@@ -82,10 +68,6 @@ export async function createCustomer(
     .insert({ user_id: userId, ...valid.data, is_provisional: !!options.provisional })
     .select('id, name, phone, document, address, notes')
     .single();
-  if (error?.hint === 'FREE_CUSTOMER_LIMIT') {
-    await trackProductEvent(userId, 'free_customer_limit_reached');
-    return { ok: false, error: `Você atingiu o limite de ${access.customerLimit} clientes do Free. Assine o Pro para cadastrar mais.` };
-  }
   if (error || !data) return { ok: false, error: 'Não consegui salvar o cliente. Tente de novo.' };
 
   await supabase.from('audit_log').insert({
@@ -109,14 +91,10 @@ export async function updateCustomer(
   const valid = validateCustomerInput(input);
   if (!valid.ok) return valid;
 
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
-
   const { data: before } = await supabase
     .from('customers')
     .select('id, name, phone, document, address, notes')
     .eq('id', customerId)
-    .eq('user_id', userId)
     .maybeSingle();
   if (!before) return { ok: false, error: 'Cliente não encontrado.' };
 
@@ -124,7 +102,6 @@ export async function updateCustomer(
     .from('customers')
     .update(options.confirmProvisional ? { ...valid.data, is_provisional: false } : valid.data)
     .eq('id', customerId)
-    .eq('user_id', userId)
     .select('id, name, phone, document, address, notes')
     .single();
   if (error || !data) return { ok: false, error: 'Não consegui salvar as alterações.' };
@@ -151,8 +128,6 @@ export async function mergeProvisionalCustomer(
   targetId: string
 ): Promise<{ ok: true; targetId: string } | { ok: false; error: string }> {
   if (!sourceId || !targetId || sourceId === targetId) return { ok: false, error: 'Escolha outro cliente para vincular.' };
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
   const { error } = await supabase.rpc('merge_provisional_customer', { p_payload: { source_id: sourceId, target_id: targetId } });
   if (error) {
     if (error.hint === 'NOT_PROVISIONAL') return { ok: false, error: 'Só cliente avulso pode ser vinculado.' };

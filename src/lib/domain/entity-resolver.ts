@@ -102,12 +102,11 @@ async function fetchCandidateRows<T extends { name: string }>(
   supabase: SupabaseClient,
   table: 'customers' | 'items',
   columns: string,
-  userId: string,
   reference: string,
   statuses?: string[]
 ): Promise<T[]> {
   const base = () => {
-    let q = supabase.from(table).select(columns).eq('user_id', userId);
+    let q = supabase.from(table).select(columns);
     if (statuses && statuses.length > 0) q = q.in('status', statuses);
     return q;
   };
@@ -126,7 +125,6 @@ async function fetchCandidateRows<T extends { name: string }>(
 
 export async function resolveCustomerReference(
   supabase: SupabaseClient,
-  userId: string,
   ref: { id?: string; name?: string; context?: EntityReference }
 ): Promise<ResolutionResult<ResolvedCustomer>> {
   const loadById = async (id: string) => {
@@ -134,7 +132,6 @@ export async function resolveCustomerReference(
       .from('customers')
       .select('id, name, phone')
       .eq('id', id)
-      .eq('user_id', userId)
       .maybeSingle();
     return data as ResolvedCustomer | null;
   };
@@ -157,7 +154,7 @@ export async function resolveCustomerReference(
     return { status: 'not_found', promptQuestion: 'De qual cliente você está falando?' };
   }
 
-  const rows = await fetchCandidateRows<ResolvedCustomer>(supabase, 'customers', 'id, name, phone', userId, name);
+  const rows = await fetchCandidateRows<ResolvedCustomer>(supabase, 'customers', 'id, name, phone', name);
   const picked = pickCandidates(name, rows);
 
   if (picked.status === 'resolved') {
@@ -182,7 +179,6 @@ export async function resolveCustomerReference(
 
 export async function resolveItemReference(
   supabase: SupabaseClient,
-  userId: string,
   ref: { id?: string; reference?: string; context?: EntityReference; statuses?: string[] }
 ): Promise<ResolutionResult<ResolvedItem>> {
   const statuses = ref.statuses ?? ['disponivel'];
@@ -199,7 +195,6 @@ export async function resolveItemReference(
       .from('items')
       .select('id, name, acquisition_cost, status')
       .eq('id', id)
-      .eq('user_id', userId)
       .in('status', statuses)
       .maybeSingle();
     return data as ItemRow | null;
@@ -223,7 +218,7 @@ export async function resolveItemReference(
     return { status: 'not_found', promptQuestion: 'Qual mercadoria?' };
   }
 
-  const rows = await fetchCandidateRows<ItemRow>(supabase, 'items', 'id, name, acquisition_cost, status', userId, reference, statuses);
+  const rows = await fetchCandidateRows<ItemRow>(supabase, 'items', 'id, name, acquisition_cost, status', reference, statuses);
   const picked = pickCandidates(reference, rows);
 
   if (picked.status === 'resolved') {

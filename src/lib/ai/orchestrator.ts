@@ -20,7 +20,7 @@ import {
 import type { InterpretedVoiceCommand } from '@/lib/ai/interpreter';
 import { interpretVoiceCommandWithLLM } from '@/lib/ai/interpret';
 import { buildDealCommand } from '@/lib/ai/command-builder';
-import { completenessGaps, CREATION_INTENTS, WRITE_INTENTS } from '@/lib/ai/grounding';
+import { completenessGaps, CREATION_INTENTS } from '@/lib/ai/grounding';
 import { executeDealCommand, UNNAMED_CUSTOMER } from '@/lib/domain/command-executor';
 import { executeVoiceQuery } from '@/lib/domain/queries';
 import { EntityCandidate, matchCandidateAnswer, nameTokens } from '@/lib/domain/entity-resolver';
@@ -38,7 +38,6 @@ import {
   reverseSettlement,
   SettlementResult,
 } from '@/lib/domain/financial-operations';
-import { getSubscriptionAccess, writeDeniedMessage } from '@/lib/subscription';
 import { extractSpokenNumbers } from '@/lib/voice/numbers';
 import { toCents } from '@/lib/finance/money';
 import { confirmationAnswer } from '@/lib/ai/readback';
@@ -130,7 +129,7 @@ export async function runVoicePipeline(spokenText: string, deps: VoicePipelineDe
   const interpret = deps.interpret ?? ((text, ctx) => interpretVoiceCommandWithLLM(text, ctx, { now: deps.now }));
 
   let context = await loadVoiceContext(supabase, userId);
-  context = await applyScreenContext(supabase, userId, context, deps.screen);
+  context = await applyScreenContext(supabase, context, deps.screen);
 
   // 1. Resposta a uma pergunta pendente (escolha de candidato ou valor que faltava)
   let interpreted = resumePending(spokenText, context.pendingConfirmation, deps.now);
@@ -236,23 +235,6 @@ async function execute(
   context: ConversationContext,
   deps: VoicePipelineDeps
 ): Promise<Outcome> {
-  // Escrita exige assinatura válida (o banco também bloqueia); consulta nunca é bloqueada
-  if (WRITE_INTENTS.has(cmd.intent)) {
-    const access = await getSubscriptionAccess(deps.supabase);
-    if (!access.canWrite) {
-      const message = writeDeniedMessage(access.reason);
-      return {
-        success: false,
-        humanResponse: message,
-        requiresConfirmation: false,
-        executionStatus: 'error',
-        errorType: 'subscription',
-        errorCode: 'subscription_required',
-        contextPatch: { pendingConfirmation: null },
-      };
-    }
-  }
-
   if (cmd.needsReadback) {
     const prompt = cmd.confirmationPrompt || 'Confirma?';
     const confirmed: InterpretedVoiceCommand = { ...cmd, needsReadback: false, requiresConfirmation: false, confirmationPrompt: undefined };
@@ -307,7 +289,6 @@ async function execute(
 async function executeQuery(cmd: InterpretedVoiceCommand, spokenText: string, context: ConversationContext, deps: VoicePipelineDeps): Promise<Outcome> {
   const res = await executeVoiceQuery(
     deps.supabase,
-    deps.userId,
     cmd.queryType || 'quanto_fulano_deve',
     { id: cmd.resolvedRefs?.customerId, name: cmd.counterparty?.name },
     context
@@ -369,9 +350,7 @@ async function executeDeal(cmd: InterpretedVoiceCommand, spokenText: string, con
       executionStatus: 'error',
       error: res.error,
       errorType: res.errorType,
-      errorCode: res.errorType === 'subscription' ? 'subscription_required'
-        : res.errorType === 'plan_customer_limit' ? 'plan_customer_limit'
-        : res.errorType === 'resolution' ? 'not_found' : 'internal',
+      errorCode: res.errorType === 'resolution' ? 'not_found' : 'internal',
       contextPatch: { pendingConfirmation: null },
     };
   }
@@ -439,7 +418,7 @@ async function executeSetItemCost(cmd: InterpretedVoiceCommand, deps: VoicePipel
     const q = `Quanto você pagou nessa mercadoria (${cmd.item ?? 'avulsa'})?`;
     return askUser(q, pending('missing_info', cmd.rawText, q, cmd, 'amount'));
   }
-  const res = await resolveItemCost(deps.supabase, deps.userId, itemId, cmd.amount, 'voice');
+  const res = await resolveItemCost(deps.supabase, itemId, cmd.amount, 'voice');
   if (!res.ok) return failure(res.error, { pendingConfirmation: null });
   const profit = res.deals[0]?.recognizedProfit;
   return {
@@ -535,7 +514,7 @@ async function executeLoan(cmd: InterpretedVoiceCommand, spokenText: string, con
     return askUser(q, pending('missing_info', spokenText, q, cmd));
   }
 
-  const custRes = await resolveCustomerReference(deps.supabase, deps.userId, {
+  const custRes = await resolveCustomerReference(deps.supabase, {
     id: cmd.resolvedRefs?.customerId,
     name: cmd.counterparty?.name,
     context: context.lastCustomer,
@@ -591,9 +570,9 @@ async function resolveDebtOrAsk(
   spokenText: string,
   context: ConversationContext,
   deps: VoicePipelineDeps,
-  installmentRef: Parameters<typeof resolveFinancialTarget>[3]['installmentRef']
+  installmentRef: Parameters<typeof resolveFinancialTarget>[2]['installmentRef']
 ): Promise<{ target: ResolvedTarget } | { outcome: Outcome }> {
-  const target = await resolveFinancialTarget(deps.supabase, deps.userId, context, {
+  const target = await resolveFinancialTarget(deps.supabase, context, {
     customer: { id: cmd.resolvedRefs?.customerId, name: cmd.counterparty?.name },
     debtHint: cmd.debtHint,
     receivableId: cmd.resolvedRefs?.receivableId,
@@ -769,7 +748,7 @@ async function executeRenegotiation(cmd: InterpretedVoiceCommand, spokenText: st
 }
 
 async function executeReversal(cmd: InterpretedVoiceCommand, spokenText: string, context: ConversationContext, deps: VoicePipelineDeps): Promise<Outcome> {
-  const target = await resolveReversalTarget(deps.supabase, deps.userId, context, {
+  const target = await resolveReversalTarget(deps.supabase, context, {
     customer: { id: cmd.resolvedRefs?.customerId, name: cmd.counterparty?.name },
     amount: cmd.amount,
     kind: cmd.operationKind,
@@ -898,15 +877,14 @@ function askUser(prompt: string, pendingConfirmation: PendingConfirmation | null
 }
 
 function failure(error: string | undefined, contextPatch: ContextPatch): Outcome {
-  const subscription = error?.includes('Assinatura inativa');
   return {
     success: false,
-    humanResponse: subscription ? writeDeniedMessage('expired') : 'Não consegui registrar. Nada foi alterado.',
+    humanResponse: 'Não consegui registrar. Nada foi alterado.',
     requiresConfirmation: false,
     executionStatus: 'error',
     error,
-    errorType: subscription ? 'subscription' : 'database',
-    errorCode: subscription ? 'subscription_required' : 'internal',
+    errorType: 'database',
+    errorCode: 'internal',
     contextPatch,
   };
 }

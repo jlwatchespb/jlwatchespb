@@ -3,7 +3,6 @@
 // A tela atual registra seu contexto (cliente, mercadoria, empréstimo) e ele vai junto em cada fala,
 // então "ele pagou 500" na página do Carlos já chega com customerId = Carlos.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, HelpCircle, Info, Keyboard, Mic, RotateCcw, Square, TriangleAlert, X } from 'lucide-react';
 import type { AssistantAction, AssistantResponse } from '@/lib/api/assistant-response';
@@ -259,7 +258,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="voice-title"
-            className="safe-bottom relative flex max-h-[88vh] w-full max-w-lg flex-col overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0e1422] p-5 shadow-2xl sm:rounded-3xl"
+            className="safe-bottom relative flex max-h-[88vh] w-full max-w-lg flex-col overflow-y-auto rounded-t-3xl border border-white/10 bg-[#141414] p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="mb-4 flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -278,7 +277,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
             ) : null}
 
             <div aria-live="polite" className="space-y-3">
-              {view ? <ResponseCard view={view} onChoice={handleChoice} onUndo={undo} onRetry={() => lastSent && sendText(lastSent.value)} onClose={close} /> : null}
+              {view ? <ResponseCard view={view} onChoice={handleChoice} onUndo={undo} onRetry={() => lastSent && sendText(lastSent.value)} /> : null}
             </div>
 
             {micMessage ? <p className="mt-3 rounded-xl bg-amber-500/10 px-4 py-3 text-base text-amber-100">{micMessage}</p> : null}
@@ -364,13 +363,11 @@ function ResponseCard({
   onChoice,
   onUndo,
   onRetry,
-  onClose,
 }: {
   view: AssistantView;
   onChoice: (choice: AssistantAction) => void;
   onUndo: (operationId: string) => void;
   onRetry: () => void;
-  onClose: () => void;
 }) {
   const style = {
     success: { box: 'border-emerald-500/40 bg-emerald-500/10', icon: <CheckCircle2 className="h-6 w-6 text-emerald-300" aria-hidden />, title: 'text-emerald-200' },
@@ -408,11 +405,6 @@ function ResponseCard({
           <Button variant="secondary" size="sm" onClick={onRetry}>
             Tentar de novo
           </Button>
-        ) : null}
-        {view.subscriptionCta ? (
-          <Link href="/app/conta" onClick={onClose} className="inline-flex min-h-10 items-center rounded-2xl bg-emerald-500 px-3 text-sm font-semibold text-emerald-950">
-            Ver meu plano
-          </Link>
         ) : null}
       </div>
     </div>

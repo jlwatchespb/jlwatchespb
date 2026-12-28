@@ -3,7 +3,6 @@
 // compra + custos agregados (motor de CMV existente); a venda baixa o item pela RPC de negócio.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getSubscriptionAccess, writeDeniedMessage } from '@/lib/subscription';
 import { calculateItemCMVCents } from '@/lib/finance/cmv';
 import { toCents, toReais } from '@/lib/finance/money';
 import { COST_CATEGORIES } from '@/lib/domain/views';
@@ -88,11 +87,6 @@ export function itemTotalCost(acquisitionCost: number, costs: Array<{ amount: nu
   return toReais(calculateItemCMVCents(toCents(acquisitionCost), costs.map((c) => ({ amountCents: toCents(c.amount) }))));
 }
 
-async function writeGuard(supabase: SupabaseClient): Promise<string | null> {
-  const access = await getSubscriptionAccess(supabase);
-  return access.canWrite ? null : writeDeniedMessage(access.reason);
-}
-
 async function audit(supabase: SupabaseClient, userId: string, entity: string, id: string, action: string, after: unknown, before?: unknown) {
   await supabase.from('audit_log').insert({
     user_id: userId,
@@ -116,9 +110,6 @@ export async function createItem(
   const validCosts = costs.map(validateCost);
   const badCost = validCosts.find((c) => !c.ok);
   if (badCost && !badCost.ok) return { ok: false, error: badCost.error };
-
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
 
   const { data, error } = await supabase
     .from('items')
@@ -147,10 +138,7 @@ export async function updateItem(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const valid = validateItemInput(input);
   if (!valid.ok) return valid;
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
-
-  const { data: before } = await supabase.from('items').select('*').eq('id', itemId).eq('user_id', userId).maybeSingle();
+  const { data: before } = await supabase.from('items').select('*').eq('id', itemId).maybeSingle();
   if (!before) return { ok: false, error: 'Mercadoria não encontrada.' };
   if (!['disponivel', 'reservado', 'em_preparacao'].includes(before.status)) {
     return { ok: false, error: 'Mercadoria já vendida não pode ser alterada.' };
@@ -159,7 +147,7 @@ export async function updateItem(
   const patch: Record<string, unknown> = { ...valid.data };
   if (status && EDITABLE_ITEM_STATUSES.includes(status)) patch.status = status;
 
-  const { error } = await supabase.from('items').update(patch).eq('id', itemId).eq('user_id', userId).in('status', ['disponivel', 'reservado', 'em_preparacao']);
+  const { error } = await supabase.from('items').update(patch).eq('id', itemId).in('status', ['disponivel', 'reservado', 'em_preparacao']);
   if (error) return { ok: false, error: 'Não consegui salvar as alterações.' };
   await audit(supabase, userId, 'items', itemId, 'UPDATE_ITEM', patch, before);
   return { ok: true };
@@ -172,13 +160,10 @@ export async function setItemStatus(
   status: EditableItemStatus
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!EDITABLE_ITEM_STATUSES.includes(status)) return { ok: false, error: 'Status inválido.' };
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
   const { data, error } = await supabase
     .from('items')
     .update({ status })
     .eq('id', itemId)
-    .eq('user_id', userId)
     .in('status', ['disponivel', 'reservado'])
     .select('id');
   if (error || !data || data.length === 0) return { ok: false, error: 'Não consegui mudar o status dessa mercadoria.' };
@@ -194,10 +179,7 @@ export async function addItemCost(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const valid = validateCost(cost);
   if (!valid.ok) return valid;
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
-
-  const { data: item } = await supabase.from('items').select('id, status').eq('id', itemId).eq('user_id', userId).maybeSingle();
+  const { data: item } = await supabase.from('items').select('id, status').eq('id', itemId).maybeSingle();
   if (!item) return { ok: false, error: 'Mercadoria não encontrada.' };
   if (item.status === 'vendido') return { ok: false, error: 'Mercadoria já vendida: o custo do negócio já foi apurado.' };
 
@@ -210,7 +192,6 @@ export async function addItemCost(
 /** Informa o custo de mercadoria vendida sem custo e reconhece o lucro dos negócios (RPC resolve_item_cost). */
 export async function resolveItemCost(
   supabase: SupabaseClient,
-  userId: string,
   itemId: string,
   acquisitionCost: number,
   source: 'manual' | 'voice' = 'manual'
@@ -221,10 +202,8 @@ export async function resolveItemCost(
   });
   if (error) {
     if (error.hint === 'COST_ALREADY_SET') return { ok: false, error: 'O custo dessa mercadoria já foi informado.' };
-    if (error.message.includes('Assinatura inativa')) return { ok: false, error: 'Assinatura inativa: novos registros estão bloqueados.' };
     return { ok: false, error: 'Não consegui salvar o custo. Nada foi alterado.' };
   }
-  void userId;
   const res = data as { deals: Array<{ deal_id: string; recognized_profit: number }> };
   return { ok: true, deals: (res.deals ?? []).map((d) => ({ dealId: d.deal_id, recognizedProfit: Number(d.recognized_profit) })) };
 }
@@ -234,14 +213,12 @@ export async function removeItemCost(
   userId: string,
   costId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
-  const { data: cost } = await supabase.from('item_costs').select('id, item_id, category, description, amount, items(status)').eq('id', costId).eq('user_id', userId).maybeSingle();
+  const { data: cost } = await supabase.from('item_costs').select('id, item_id, category, description, amount, items(status)').eq('id', costId).maybeSingle();
   if (!cost) return { ok: false, error: 'Custo não encontrado.' };
   if ((cost as unknown as { items: { status: string } | null }).items?.status === 'vendido') {
     return { ok: false, error: 'Mercadoria já vendida: o custo não pode mais ser removido.' };
   }
-  const { error } = await supabase.from('item_costs').delete().eq('id', costId).eq('user_id', userId);
+  const { error } = await supabase.from('item_costs').delete().eq('id', costId);
   if (error) return { ok: false, error: 'Não consegui remover o custo.' };
   await audit(supabase, userId, 'item_costs', costId, 'REMOVE_ITEM_COST', null, cost);
   return { ok: true };
@@ -257,8 +234,6 @@ export async function mergeProvisionalItem(
   targetId: string
 ): Promise<{ ok: true; targetId: string } | { ok: false; error: string }> {
   if (!sourceId || !targetId || sourceId === targetId) return { ok: false, error: 'Escolha a mercadoria do estoque.' };
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
   const { error } = await supabase.rpc('merge_provisional_item', { p_payload: { source_id: sourceId, target_id: targetId } });
   if (error) {
     if (error.hint === 'NOT_PROVISIONAL') return { ok: false, error: 'Só mercadoria avulsa pode ser vinculada.' };
@@ -277,13 +252,10 @@ export async function confirmProvisionalItem(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const clean = name.trim().slice(0, 160);
   if (!clean) return { ok: false, error: 'Informe o nome da mercadoria.' };
-  const denied = await writeGuard(supabase);
-  if (denied) return { ok: false, error: denied };
   const { data, error } = await supabase
     .from('items')
     .update({ name: clean, is_provisional: false })
     .eq('id', itemId)
-    .eq('user_id', userId)
     .eq('is_provisional', true)
     .select('id');
   if (error || !data || data.length === 0) return { ok: false, error: 'Não consegui confirmar essa mercadoria.' };

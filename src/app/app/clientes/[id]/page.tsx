@@ -15,14 +15,14 @@ export const metadata: Metadata = { title: 'Cliente' };
 
 export default async function CustomerPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase, user } = await requireSession();
-  const detail = await getCustomerDetail(supabase, user.id, id);
+  const { supabase } = await requireSession();
+  const detail = await getCustomerDetail(supabase, id);
   if (!detail) notFound();
   const { customer } = detail;
-  const candidates = customer.is_provisional ? await listCustomerOptions(supabase, user.id) : [];
+  const candidates = customer.is_provisional ? await listCustomerOptions(supabase) : [];
   const summary = customer.is_provisional ? await Promise.all([
-    supabase.from('deals').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('customer_id', id),
-    supabase.from('loan_contracts').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('customer_id', id),
+    supabase.from('deals').select('id', { count: 'exact', head: true }).eq('customer_id', id),
+    supabase.from('loan_contracts').select('id', { count: 'exact', head: true }).eq('customer_id', id),
   ]) : null;
 
   return (

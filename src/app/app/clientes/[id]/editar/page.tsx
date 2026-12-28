@@ -8,12 +8,11 @@ export const metadata: Metadata = { title: 'Editar cliente' };
 
 export default async function EditCustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ confirmar?: string }> }) {
   const [{ id }, { confirmar }] = await Promise.all([params, searchParams]);
-  const { supabase, user } = await requireSession();
+  const { supabase } = await requireSession();
   const { data: customer } = await supabase
     .from('customers')
     .select('id, name, phone, document, address, notes, is_provisional')
     .eq('id', id)
-    .eq('user_id', user.id)
     .maybeSingle();
   if (!customer) notFound();
   const confirm = confirmar === '1' && customer.is_provisional;

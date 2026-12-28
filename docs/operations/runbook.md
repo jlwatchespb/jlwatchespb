@@ -1,21 +1,10 @@
-# Runbook de incidentes — FigoCRM
+# Runbook de incidentes — JL Watches
 
 Última revisão: 27/09/2026. Ação inicial em qualquer incidente: registrar horário, rota, commit (`/api/health`), usuários afetados e identificadores do evento sem copiar tokens, senhas ou dados de cartão. Preserve o histórico financeiro.
 
 ## Verificações rápidas
 
-- `/api/health`: `status`, banco e configuração do billing. Uma falha aqui exige checar Vercel Runtime Logs e Supabase antes de repetir mutações.
-- `npm run billing:report`: resumo das últimas 24 horas. Código 2 indica `payment_plan_mismatch` ou checkout pago sem ativação após 5 minutos. Execute somente em ambiente administrativo com service role.
-- `npm run billing:reconcile:orphans`: relatório de eventos com `subscription_not_found` há mais de 24 horas. `-- --apply` fecha somente eventos sem nenhum vínculo encontrado. Revise o resumo antes de aplicar.
-- Consulte `billing_events` por `provider,event_id`; nunca reenvie payload não autenticado à rota pública.
-
-## Asaas não entregou webhook
-
-**Identificar:** checkout pago no Asaas, sem `billing_events` correspondente; conferir ID do pagamento e período. **Onde olhar:** painel Asaas, configuração do webhook e Runtime Logs de `/api/webhooks/payment`. **Mitigar:** corrigir token/URL ou indisponibilidade e solicitar reentrega do evento original pelo painel; conferir a ativação em `subscriptions`. **Não fazer:** ativar assinatura só com comprovante ou payload copiado, nem criar um segundo checkout.
-
-## Pagamento confirmado sem ativação
-
-**Identificar:** `billing:report` aponta checkout pago sem plano ativo; `billing_events.error` indica a causa. **Onde olhar:** checkout, IDs de cliente/assinatura, `external_reference`, valor pago, plano escolhido e eventos. **Mitigar:** reconciliar IDs e valor, corrigir a causa e reprocessar o evento autenticado com idempotência. Casos `payment_plan_mismatch` e IDs conflitantes exigem revisão humana. **Não fazer:** mudar preço/plano manualmente para silenciar o alerta.
+- `/api/health`: `status` e banco. Uma falha aqui exige checar Vercel Runtime Logs e Supabase antes de repetir mutações.
 
 ## Supabase indisponível ou usuário não consegue entrar
 
@@ -39,7 +28,7 @@ Novas instalações usam `/login` como ponto de entrada; o proxy leva sessões v
 
 ## Backup e recuperação
 
-Decisão de produto: o projeto CRM `wjtsxomfezrqwdnnxcuh` permanece no Supabase **Free**. Backups diários gerenciados e PITR não estão contratados. **O backup externo de produção ainda não está configurado nem ativo; o responsável aceitou esse risco operacional para o beta.** O workflow `database-backup.yml` está pronto para executar diariamente às 03:20 UTC: `pg_dump` PostgreSQL 17 em formato custom comprimido, GPG AES-256, upload apenas de `.dump.gpg` para bucket privado do Cloudflare R2, conferência de tamanho e retenção dos sete dias UTC mais recentes. `workflow_dispatch` permite execução controlada. A ausência de qualquer uma das seis credenciais gera aviso `External backup not configured — accepted beta risk` e pula os passos externos com sucesso; com todas presentes, uma falha real continua vermelha. O CI comprovou dump/restore local descartável dos schemas `auth` e `public`; **isso não comprova recuperação de um backup R2 de produção**. A [documentação oficial do Supabase](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) descreve particularidades de restaurar Auth e Storage em outro projeto.
+Decisão de produto: o projeto `lbwnpdbuyihloahozrqh` (São Paulo) está no Supabase **Free**. Backups diários gerenciados e PITR não estão contratados. **O backup externo de produção ainda não está configurado nem ativo; o responsável aceitou esse risco operacional para o beta.** O workflow `database-backup.yml` está pronto para executar diariamente às 03:20 UTC: `pg_dump` PostgreSQL 17 em formato custom comprimido, GPG AES-256, upload apenas de `.dump.gpg` para bucket privado do Cloudflare R2, conferência de tamanho e retenção dos sete dias UTC mais recentes. `workflow_dispatch` permite execução controlada. A ausência de qualquer uma das seis credenciais gera aviso `External backup not configured — accepted beta risk` e pula os passos externos com sucesso; com todas presentes, uma falha real continua vermelha. O CI comprovou dump/restore local descartável dos schemas `auth` e `public`; **isso não comprova recuperação de um backup R2 de produção**. A [documentação oficial do Supabase](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) descreve particularidades de restaurar Auth e Storage em outro projeto.
 
 ### BACKUP — criação e operação
 
@@ -55,7 +44,7 @@ Com as seis credenciais configuradas, quando `pg_dump`, GPG, upload, verificaç�
 
 1. Identificar o objeto íntegro anterior ao incidente. Interromper escritas, se necessário, e registrar o último estado financeiro confiável. Para o drill, iniciar **Supabase/Postgres descartável** com a mesma versão e extensões/migrations. `scripts/restore_backup_test.sh` exige `RESTORE_DATABASE_URL` em `localhost`/`127.0.0.1`/`::1`; recusa destino remoto. Nunca apontar para produção.
 2. Com as credenciais R2 e a frase de criptografia carregadas somente no ambiente local seguro, executar `bash scripts/restore_backup_test.sh database/figocrm-YYYYMMDDTHHMMSSZ.dump.gpg`. O script baixa, descriptografa, valida a estrutura do arquivo custom, restaura em transação e verifica as 12 tabelas essenciais, contagens e FKs validadas. O banco de destino deve ser descartável e não conter dados a preservar, pois `pg_restore --clean` substitui objetos.
-3. Fazer smoke de login, clientes e financeiro no ambiente restaurado, sem cobrar no Asaas. Comparar contagens com a origem/relatórios de backup e verificar migrations, Auth e vínculo entre registros. Registrar objeto, horário, duração, contagens, resultado do restore e do smoke. Só declarar `Restore drill: PASS` após uma execução real completa.
+3. Fazer smoke de login, clientes e financeiro no ambiente restaurado. Comparar contagens com a origem/relatórios de backup e verificar migrations, Auth e vínculo entre registros. Registrar objeto, horário, duração, contagens, resultado do restore e do smoke. Só declarar `Restore drill: PASS` após uma execução real completa.
 4. Em recuperação de incidente, restaurar primeiro em ambiente separado, investigar diferença de dados financeiros e Storage, preparar corte de tráfego e reabrir escritas somente após smoke e aprovação do responsável. Nunca restaurar diretamente em produção durante diagnóstico. Migrations são progressivas; preparar migration compensatória testada se necessário.
 
 O job `security` do CI executa `scripts/restore_backup_ci.sh`: cria fixture descartável, faz dump de `auth` e `public`, restaura em segundo banco local vazio e roda `restore_validation.sql`. Esse teste valida o mecanismo e as 12 tabelas essenciais, mas não inclui download R2, os schemas internos gerenciados do Supabase nem objetos de Storage.
@@ -68,6 +57,4 @@ O job `security` do CI executa `scripts/restore_backup_ci.sh`: cria fixture desc
 
 ## Ritmo operacional
 
-- Verificar `billing:report` ao menos diariamente no beta e imediatamente após incidentes de checkout. Alertar se `payment_plan_mismatch > 0`, checkout pago sem ativação > 5 minutos, 5xx consecutivos do webhook ou `billing_unavailable` recorrente. O script emite JSON estruturado e código 2 para os dois primeiros; os outros dois exigem monitoramento dos Runtime Logs.
-- Revisar pedidos em `account_closure_requests` com status `pending_cancellation`, depois os agendados antes de qualquer exclusão. Documentar base e prazo de retenção caso a caso.
-- Fazer smoke de login, cliente, item, venda, recebimento, empréstimo/PDF, voz, cancelamento e suporte após cada deploy de produção. Pagamento real deve usar uma conta controlada e não ser repetido em cada PR.
+- Fazer smoke de login, cliente, item, venda, recebimento, empréstimo/PDF, voz e suporte após cada deploy de produção.

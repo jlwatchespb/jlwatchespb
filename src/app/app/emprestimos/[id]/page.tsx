@@ -16,8 +16,8 @@ export const metadata: Metadata = { title: 'Empréstimo' };
 
 export default async function LoanPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ novo?: string }> }) {
   const [{ id }, { novo }] = await Promise.all([params, searchParams]);
-  const { supabase, user } = await requireSession();
-  const loan = await getLoanDetail(supabase, user.id, id);
+  const { supabase } = await requireSession();
+  const loan = await getLoanDetail(supabase, id);
   if (!loan) notFound();
   const today = todayISO();
   const open = loan.installments.filter((i) => i.open);

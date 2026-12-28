@@ -24,8 +24,8 @@ export const ITEM_PHOTO_BUCKET = 'item-photos';
 
 // ------------------------------------------------------------------ painel
 
-export async function getDashboard(supabase: SupabaseClient, userId: string): Promise<DashboardIndicators | null> {
-  const { data, error } = await supabase.rpc('get_dashboard_indicators', { p_user_id: userId });
+export async function getDashboard(supabase: SupabaseClient,): Promise<DashboardIndicators | null> {
+  const { data, error } = await supabase.rpc('get_dashboard_indicators');
   if (error || !data || !data[0]) return null;
   const row = data[0];
   return {
@@ -40,26 +40,31 @@ export interface ProfileView {
   fullName: string;
   email: string;
   phone: string | null;
-  businessName: string | null;
-  businessSegment: string | null;
+}
+
+export interface StoreSettings {
+  name: string;
   document: string | null;
   address: string | null;
+  phone: string | null;
+}
+
+/** Dados da loja: aparecem como credor nos contratos de empréstimo. */
+export async function getStoreSettings(supabase: SupabaseClient): Promise<StoreSettings> {
+  const { data } = await supabase.from('store_settings').select('name, document, address, phone').maybeSingle();
+  return { name: data?.name ?? 'JL Watches', document: data?.document ?? null, address: data?.address ?? null, phone: data?.phone ?? null };
 }
 
 export async function getProfile(supabase: SupabaseClient, userId: string, fallbackEmail = ''): Promise<ProfileView> {
   const { data } = await supabase
     .from('profiles')
-    .select('full_name, email, phone, business_name, business_segment, document, address')
+    .select('full_name, email, phone')
     .eq('id', userId)
     .maybeSingle();
   return {
     fullName: data?.full_name ?? '',
     email: data?.email ?? fallbackEmail,
     phone: data?.phone ?? null,
-    businessName: data?.business_name ?? null,
-    businessSegment: data?.business_segment ?? null,
-    document: data?.document ?? null,
-    address: data?.address ?? null,
   };
 }
 
@@ -182,11 +187,10 @@ function toDebtView(r: ReceivableRow, today: string): DebtView {
 }
 
 /** Dívidas em aberto de um cliente (vendas e empréstimos), com as parcelas. */
-export async function listOpenDebts(supabase: SupabaseClient, userId: string, customerId: string): Promise<DebtView[]> {
+export async function listOpenDebts(supabase: SupabaseClient, customerId: string): Promise<DebtView[]> {
   const { data, error } = await supabase
     .from('receivables')
     .select(`${RECEIVABLE_SELECT}, installments(id, installment_number, total_installments, original_value, paid_value, adjusted_value, balance, due_date, status)`)
-    .eq('user_id', userId)
     .eq('customer_id', customerId)
     .in('status', ['pending', 'partially_paid'])
     .gt('balance', 0)
@@ -209,15 +213,14 @@ export interface CustomerListItem {
   isProvisional: boolean;
 }
 
-export async function listCustomers(supabase: SupabaseClient, userId: string): Promise<CustomerListItem[]> {
+export async function listCustomers(supabase: SupabaseClient,): Promise<CustomerListItem[]> {
   const today = todayISO();
   const [customersRes, receivablesRes, overdueRes] = await Promise.all([
-    supabase.from('customers').select('id, name, phone, document, is_provisional').eq('user_id', userId).order('name').limit(LIST_LIMIT),
-    supabase.from('receivables').select('customer_id, balance').eq('user_id', userId).in('status', ['pending', 'partially_paid']).gt('balance', 0),
+    supabase.from('customers').select('id, name, phone, document, is_provisional').order('name').limit(LIST_LIMIT),
+    supabase.from('receivables').select('customer_id, balance').in('status', ['pending', 'partially_paid']).gt('balance', 0),
     supabase
       .from('installments')
       .select('balance, receivables!inner(customer_id)')
-      .eq('user_id', userId)
       .lt('due_date', today)
       .in('status', ['pending', 'partially_paid', 'overdue'])
       .gt('balance', 0),
@@ -252,36 +255,32 @@ export interface CustomerDetail {
   timeline: TimelineEvent[];
 }
 
-export async function getCustomerDetail(supabase: SupabaseClient, userId: string, customerId: string): Promise<CustomerDetail | null> {
+export async function getCustomerDetail(supabase: SupabaseClient, customerId: string): Promise<CustomerDetail | null> {
   const { data: customer } = await supabase
     .from('customers')
     .select('id, name, phone, document, address, notes, is_provisional')
     .eq('id', customerId)
-    .eq('user_id', userId)
     .maybeSingle();
   if (!customer) return null;
 
   const [debts, allReceivables, deals, loans, settlements] = await Promise.all([
-    listOpenDebts(supabase, userId, customerId),
-    supabase.from('receivables').select(RECEIVABLE_SELECT).eq('user_id', userId).eq('customer_id', customerId).limit(LIST_LIMIT),
+    listOpenDebts(supabase, customerId),
+    supabase.from('receivables').select(RECEIVABLE_SELECT).eq('customer_id', customerId).limit(LIST_LIMIT),
     supabase
       .from('deals')
       .select('id, deal_type, created_at, total_value, deal_items(direction, evaluated_value, items(name))')
-      .eq('user_id', userId)
       .eq('customer_id', customerId)
       .order('created_at', { ascending: false })
       .limit(100),
     supabase
       .from('loan_contracts')
       .select('id, created_at, principal_amount, total_amount')
-      .eq('user_id', userId)
       .eq('customer_id', customerId)
       .order('created_at', { ascending: false })
       .limit(100),
     supabase
       .from('settlements')
       .select('id, kind, amount, created_at, reversal_of, adjustment_type, payment_method, receivable_id, payable_id')
-      .eq('user_id', userId)
       .eq('customer_id', customerId)
       .order('created_at', { ascending: false })
       .limit(200),
@@ -294,7 +293,6 @@ export async function getCustomerDetail(supabase: SupabaseClient, userId: string
     ? await supabase
         .from('renegotiations')
         .select('id, created_at, renegotiated_amount, new_count, receivable_id')
-        .eq('user_id', userId)
         .in('receivable_id', receivableIds)
         .limit(100)
     : { data: [] };
@@ -424,8 +422,8 @@ function toStockItem(r: ItemRow, photos: Map<string, string>): StockItemView {
   };
 }
 
-export async function listStock(supabase: SupabaseClient, userId: string, statuses?: string[]): Promise<StockItemView[]> {
-  let query = supabase.from('items').select(ITEM_SELECT).eq('user_id', userId);
+export async function listStock(supabase: SupabaseClient, statuses?: string[]): Promise<StockItemView[]> {
+  let query = supabase.from('items').select(ITEM_SELECT);
   if (statuses && statuses.length > 0) query = query.in('status', statuses);
   const { data, error } = await query.order('created_at', { ascending: false }).limit(LIST_LIMIT);
   if (error) throw new Error(`Falha ao consultar estoque: ${error.message}`);
@@ -441,13 +439,13 @@ export interface ItemDetail {
   sale: { dealId: string; customerId: string; customerName: string; date: string; value: number } | null;
 }
 
-export async function getItemDetail(supabase: SupabaseClient, userId: string, itemId: string): Promise<ItemDetail | null> {
-  const { data } = await supabase.from('items').select(ITEM_SELECT).eq('id', itemId).eq('user_id', userId).maybeSingle();
+export async function getItemDetail(supabase: SupabaseClient, itemId: string): Promise<ItemDetail | null> {
+  const { data } = await supabase.from('items').select(ITEM_SELECT).eq('id', itemId).maybeSingle();
   if (!data) return null;
   const row = data as unknown as ItemRow;
 
   const [costs, movements, photos] = await Promise.all([
-    supabase.from('item_costs').select('id, category, description, amount, cost_date').eq('item_id', itemId).eq('user_id', userId).order('created_at'),
+    supabase.from('item_costs').select('id, category, description, amount, cost_date').eq('item_id', itemId).order('created_at'),
     supabase.from('deal_items').select('direction, evaluated_value, deals(id, deal_date, customer_id, customers(name))').eq('item_id', itemId),
     signedPhotoUrls(supabase, row.photo_url ? [row.photo_url] : []),
   ]);
@@ -486,14 +484,13 @@ export interface DealCardView {
   toPay: number;
 }
 
-export async function listDeals(supabase: SupabaseClient, userId: string): Promise<DealCardView[]> {
+export async function listDeals(supabase: SupabaseClient,): Promise<DealCardView[]> {
   const { data, error } = await supabase
     .from('deals')
     .select(
       'id, deal_type, deal_date, created_at, total_value, customer_id, customers(name), deal_items(direction, items(name)), ' +
         'receivables(balance), payables(balance), cash_movements(direction, amount, reversal_of)'
     )
-    .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(LIST_LIMIT);
   if (error) throw new Error(`Falha ao consultar negócios: ${error.message}`);
@@ -617,15 +614,15 @@ function toLoanView(l: LoanRow, today: string): LoanView {
   };
 }
 
-export async function listLoans(supabase: SupabaseClient, userId: string): Promise<LoanView[]> {
-  const { data, error } = await supabase.from('loan_contracts').select(LOAN_SELECT).eq('user_id', userId).order('created_at', { ascending: false }).limit(LIST_LIMIT);
+export async function listLoans(supabase: SupabaseClient,): Promise<LoanView[]> {
+  const { data, error } = await supabase.from('loan_contracts').select(LOAN_SELECT).order('created_at', { ascending: false }).limit(LIST_LIMIT);
   if (error) throw new Error(`Falha ao consultar empréstimos: ${error.message}`);
   const today = todayISO();
   return ((data ?? []) as unknown as LoanRow[]).map((l) => toLoanView(l, today));
 }
 
-export async function getLoanDetail(supabase: SupabaseClient, userId: string, loanId: string): Promise<LoanView | null> {
-  const { data } = await supabase.from('loan_contracts').select(LOAN_SELECT).eq('id', loanId).eq('user_id', userId).maybeSingle();
+export async function getLoanDetail(supabase: SupabaseClient, loanId: string): Promise<LoanView | null> {
+  const { data } = await supabase.from('loan_contracts').select(LOAN_SELECT).eq('id', loanId).maybeSingle();
   return data ? toLoanView(data as unknown as LoanRow, todayISO()) : null;
 }
 
@@ -639,8 +636,8 @@ export interface CustomerOption {
   isProvisional?: boolean;
 }
 
-export async function listCustomerOptions(supabase: SupabaseClient, userId: string): Promise<CustomerOption[]> {
-  const list = await listCustomers(supabase, userId);
+export async function listCustomerOptions(supabase: SupabaseClient,): Promise<CustomerOption[]> {
+  const list = await listCustomers(supabase);
   return list.map((c) => ({ id: c.id, name: c.name, phone: c.phone, owes: c.owes, isProvisional: c.isProvisional }));
 }
 
@@ -663,9 +660,9 @@ export interface ReviewCounts {
 }
 
 /** O que a voz registrou como avulso ou sem custo e o usuário ainda pode completar. */
-export async function getReviewCounts(supabase: SupabaseClient, userId: string): Promise<ReviewCounts> {
+export async function getReviewCounts(supabase: SupabaseClient,): Promise<ReviewCounts> {
   const count = async (table: 'customers' | 'items', column: 'is_provisional' | 'cost_pending') => {
-    const { count: n } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq('user_id', userId).eq(column, true);
+    const { count: n } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(column, true);
     return n ?? 0;
   };
   const [provisionalCustomers, provisionalItems, costPending] = await Promise.all([
@@ -676,8 +673,8 @@ export async function getReviewCounts(supabase: SupabaseClient, userId: string):
   return { provisionalCustomers, provisionalItems, costPending };
 }
 
-export async function listAvailableItemOptions(supabase: SupabaseClient, userId: string): Promise<ItemOption[]> {
-  const items = await listStock(supabase, userId, ['disponivel']);
+export async function listAvailableItemOptions(supabase: SupabaseClient,): Promise<ItemOption[]> {
+  const items = await listStock(supabase, ['disponivel']);
   return items.map((i) => ({
     id: i.id,
     name: i.name,

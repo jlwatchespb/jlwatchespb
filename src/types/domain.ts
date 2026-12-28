@@ -1,24 +1,15 @@
 // src/types/domain.ts
-// Tipos de Domínio Canônicos do SaaS Voice-First
+// Tipos de domínio canônicos
 
 export type UUID = string;
 
-// --- 1. Usuário e Assinatura ---
-export type SubscriptionStatus =
-  | 'trialing'
-  | 'active'
-  | 'past_due'
-  | 'canceled'
-  | 'expired'
-  | 'blocked';
-
+// --- 1. Usuário ---
 export interface UserProfile {
   id: UUID;
   email: string;
   fullName: string;
   phone?: string;
   businessSegment?: string;
-  subscriptionStatus: SubscriptionStatus;
   trialStartedAt: string;
   trialEndsAt: string;
   createdAt: string;

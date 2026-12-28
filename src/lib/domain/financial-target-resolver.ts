@@ -119,12 +119,11 @@ export function pickInstallment(
 
 export async function resolveFinancialTarget(
   supabase: SupabaseClient,
-  userId: string,
   context: ConversationContext,
   request: FinancialTargetRequest
 ): Promise<FinancialTargetResult> {
   // 1. Cliente (ID do contexto tem prioridade quando a fala se refere a ele)
-  const customerRes = await resolveCustomerReference(supabase, userId, {
+  const customerRes = await resolveCustomerReference(supabase, {
     id: request.customer.id,
     name: request.customer.name,
     context: context.lastCustomer,
@@ -142,7 +141,6 @@ export async function resolveFinancialTarget(
   const { data, error } = await supabase
     .from('receivables')
     .select('id, deal_id, loan_contract_id, total_amount, balance, created_at, deals(deal_date, deal_items(direction, items(name))), loan_contracts(principal_amount, start_date)')
-    .eq('user_id', userId)
     .eq('customer_id', customer.id)
     .in('status', ['pending', 'partially_paid'])
     .gt('balance', 0)
@@ -188,7 +186,6 @@ export async function resolveFinancialTarget(
   const { data: instRows, error: instError } = await supabase
     .from('installments')
     .select('id, installment_number, total_installments, original_value, balance, due_date, status')
-    .eq('user_id', userId)
     .eq('receivable_id', chosen.id)
     .order('due_date', { ascending: true })
     .order('installment_number', { ascending: true });
@@ -283,11 +280,10 @@ export function pickSettlement(
 
 export async function resolveReversalTarget(
   supabase: SupabaseClient,
-  userId: string,
   context: ConversationContext,
   request: { customer: { id?: string; name?: string }; amount?: number; kind?: 'payment' | 'adjustment'; settlementId?: string }
 ): Promise<ReversalTargetResult> {
-  const customerRes = await resolveCustomerReference(supabase, userId, {
+  const customerRes = await resolveCustomerReference(supabase, {
     id: request.customer.id,
     name: request.customer.name,
     context: context.lastCustomer,
@@ -303,7 +299,6 @@ export async function resolveReversalTarget(
   const { data, error } = await supabase
     .from('settlements')
     .select('id, kind, amount, created_at, receivable_id, reversal_of')
-    .eq('user_id', userId)
     .eq('customer_id', customer.id)
     .order('created_at', { ascending: false })
     .limit(50);

@@ -6,7 +6,7 @@ BEGIN
   FOREACH name IN ARRAY ARRAY[
     'profiles', 'customers', 'items', 'deals', 'deal_items', 'receivables',
     'installments', 'payments', 'settlements', 'loan_contracts',
-    'subscriptions', 'billing_events'
+    'store_settings', 'audit_log'
   ] LOOP
     IF to_regclass('public.' || name) IS NULL THEN
       RAISE EXCEPTION 'missing restored table: %', name;

@@ -1,5 +1,5 @@
 // Apenas recursos públicos do ícone/instalação. Dados financeiros e navegação sempre usam a rede.
-const CACHE = 'figocrm-public-v4';
+const CACHE = 'jlwatches-public-v1';
 const PUBLIC_ASSETS = ['/manifest.json', '/icon-192.png', '/icon-512.png', '/offline.html'];
 
 self.addEventListener('install', (event) => {
@@ -9,7 +9,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(Promise.all([
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('figocrm-public-') && key !== CACHE).map((key) => caches.delete(key)))),
+    caches.keys().then((keys) => Promise.all(keys.filter((key) => /^(figocrm|jlwatches)-public-/.test(key) && key !== CACHE).map((key) => caches.delete(key)))),
     self.clients.claim(),
   ]));
 });

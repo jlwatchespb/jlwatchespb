@@ -9,7 +9,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const rawVersion = new URL(request.url).searchParams.get('version');
   const version = rawVersion ? Number(rawVersion) : undefined;
   if (rawVersion && (!Number.isInteger(version) || (version ?? 0) < 1)) return new Response('Versão inválida.', { status: 400 });
-  const document = await getLoanDocument(supabase, user.id, id, version);
+  const document = await getLoanDocument(supabase, id, version);
   if (!document) return new Response('Contrato não emitido.', { status: 404 });
   const pdf = await renderLoanDocumentPdf(document);
   return new Response(new Uint8Array(pdf), {

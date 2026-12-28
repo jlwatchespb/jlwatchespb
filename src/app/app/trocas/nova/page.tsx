@@ -8,8 +8,8 @@ import { PageHeader } from '@/components/ui/layout';
 export const metadata: Metadata = { title: 'Nova troca' };
 
 export default async function NewTradePage({ searchParams }: { searchParams: Promise<{ cliente?: string }> }) {
-  const { supabase, user } = await requireSession();
-  const [{ cliente }, customers, items] = await Promise.all([searchParams, listCustomerOptions(supabase, user.id), listAvailableItemOptions(supabase, user.id)]);
+  const { supabase } = await requireSession();
+  const [{ cliente }, customers, items] = await Promise.all([searchParams, listCustomerOptions(supabase), listAvailableItemOptions(supabase)]);
   return (
     <div className="mx-auto max-w-xl">
       <PageHeader title="Nova troca" back="/app" />

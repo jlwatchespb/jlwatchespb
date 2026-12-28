@@ -1,6 +1,8 @@
 // tests/e2e/helpers.ts
 // Infraestrutura dos testes de integração contra o Supabase real.
-// Cada teste cria usuários descartáveis (@figocrm.test), nunca toca dados reais e limpa tudo ao final.
+// Cada teste cria usuários descartáveis (@figocrm.test) e limpa tudo ao final.
+// Todos os usuários ativos dividem os dados da loja: por isso as suítes rodam UMA POR VEZ e se
+// recusam a rodar num banco que já tenha usuários reais (o teste mexeria nos dados deles).
 
 import path from 'path';
 import dotenv from 'dotenv';
@@ -49,7 +51,7 @@ export interface TestUser {
 
 const createdUserIds: string[] = [];
 
-export async function createTestUser(label: string, metadata: Record<string, unknown> = {}): Promise<TestUser> {
+export async function createTestUser(label: string, metadata: Record<string, unknown> = {}, options: { active?: boolean } = {}): Promise<TestUser> {
   const email = `e2e-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@figocrm.test`;
   const password = `E2e-${Math.random().toString(36).slice(2)}-Aa1!`;
   const admin = adminClient();
@@ -62,12 +64,24 @@ export async function createTestUser(label: string, metadata: Record<string, unk
   });
   if (error || !data.user) throw new Error(`Falha ao criar usuário de teste: ${error?.message}`);
   createdUserIds.push(data.user.id);
+  // Conta nova nasce inativa; na aplicação quem ativa é a tela Usuários
+  if (options.active !== false) {
+    const { error: activeError } = await admin.from('profiles').update({ is_active: true }).eq('id', data.user.id);
+    if (activeError) throw new Error(`Falha ao ativar usuário de teste: ${activeError.message}`);
+  }
 
   const client = anonClient();
   const { error: signInError } = await client.auth.signInWithPassword({ email, password });
   if (signInError) throw new Error(`Falha no login do usuário de teste: ${signInError.message}`);
 
   return { id: data.user.id, email, password, client };
+}
+
+/** Inclui na limpeza um usuário criado pela tela (só e-mails de teste). */
+export async function trackTestUser(email: string): Promise<void> {
+  const rows = await sql<{ id: string }>(`SELECT id FROM auth.users WHERE email = $1 AND email LIKE '%@figocrm.test'`, [email]);
+  if (rows.length !== 1) throw new Error('Usuário de teste não encontrado.');
+  createdUserIds.push(rows[0].id);
 }
 
 // Ordem respeita FKs com ON DELETE RESTRICT (payments → installments, deals → customers).
@@ -86,50 +100,40 @@ const CLEANUP_ORDER = [
   'ai_interactions',
   'ai_telemetry',
   'voice_rate_limits',
-  'billing_checkout_sessions',
-  'billing_events',
   'feedback_reports',
-  'account_closure_requests',
   'audit_log',
 ];
 
-/** Fotos de mercadoria ficam no Storage (pasta = id do usuário), fora do cascade do banco. */
-async function removeUserPhotos(userId: string): Promise<void> {
-  try {
-    const storage = adminClient().storage.from('item-photos');
-    const { data } = await storage.list(userId, { limit: 1000 });
-    if (data && data.length > 0) await storage.remove(data.map((f) => `${userId}/${f.name}`));
-  } catch {
-    // Sem bucket configurado: nada a remover
-  }
-}
-
+/** Apaga os usuários de teste e tudo o que eles registraram. Também serve para zerar a loja entre cenários. */
 export async function cleanupTestUsers(): Promise<void> {
   if (createdUserIds.length === 0) return;
-  for (const userId of createdUserIds) await removeUserPhotos(userId);
+  const userIds = [...createdUserIds];
   const db = dbClient();
   await db.connect();
   try {
-    for (const userId of createdUserIds.splice(0)) {
-      await db.query('BEGIN');
-      for (const table of CLEANUP_ORDER) {
-        const exists = await db.query('SELECT to_regclass($1) AS t', [`public.${table}`]);
-        if (exists.rows[0].t) await db.query(`DELETE FROM public.${table} WHERE user_id = $1`, [userId]);
-      }
-      await db.query('DELETE FROM public.deal_items WHERE deal_id IN (SELECT id FROM public.deals WHERE user_id = $1)', [userId]);
-      await db.query('DELETE FROM public.deals WHERE user_id = $1', [userId]);
-      await db.query('DELETE FROM public.item_costs WHERE user_id = $1', [userId]);
-      await db.query('DELETE FROM public.items WHERE user_id = $1', [userId]);
-      await db.query('DELETE FROM public.customers WHERE user_id = $1', [userId]);
-      await db.query('DELETE FROM public.profiles WHERE id = $1', [userId]);
-      await db.query('DELETE FROM auth.users WHERE id = $1', [userId]);
-      await db.query('COMMIT');
-    }
+    // Tabela a tabela para todos: um usuário pode ter recebido a dívida registrada por outro
+    await db.query('BEGIN');
+    for (const table of CLEANUP_ORDER) await db.query(`DELETE FROM public.${table} WHERE user_id = ANY($1)`, [userIds]);
+    await db.query('DELETE FROM public.deal_items WHERE deal_id IN (SELECT id FROM public.deals WHERE user_id = ANY($1))', [userIds]);
+    for (const table of ['deals', 'item_costs', 'items', 'customers']) await db.query(`DELETE FROM public.${table} WHERE user_id = ANY($1)`, [userIds]);
+    await db.query('DELETE FROM public.profiles WHERE id = ANY($1)', [userIds]);
+    await db.query('DELETE FROM auth.users WHERE id = ANY($1)', [userIds]);
+    await db.query('COMMIT');
+    createdUserIds.length = 0;
   } catch (err) {
     await db.query('ROLLBACK');
     throw err;
   } finally {
     await db.end();
+  }
+}
+
+/** A loja é única: rodar os testes num banco em uso misturaria dados de teste com os reais. */
+async function assertDisposableStore(): Promise<void> {
+  const [{ people }] = await sql<{ people: number }>(`SELECT count(*)::int AS people FROM auth.users WHERE email IS NULL OR email NOT LIKE '%@figocrm.test'`);
+  if (people > 0) {
+    console.error(`Este banco tem ${people} usuário(s) real(is). Use um banco só de testes (ex.: supabase start).`);
+    process.exit(2);
   }
 }
 
@@ -143,6 +147,7 @@ export function test(name: string, fn: TestFn): void {
 
 export async function run(title: string): Promise<void> {
   assertEnv();
+  await assertDisposableStore();
   console.log(`\n${title}\n${'─'.repeat(title.length)}`);
   let failed = 0;
   try {
@@ -162,7 +167,7 @@ export async function run(title: string): Promise<void> {
   if (failed > 0) process.exit(1);
 }
 
-/** SQL direto como postgres (sem RLS, sem trigger de assinatura) — só para preparar cenários. */
+/** SQL direto como postgres (sem RLS, sem regras de acesso) — só para preparar cenários. */
 export async function sql<T = Record<string, unknown>>(query: string, params: unknown[] = []): Promise<T[]> {
   const db = dbClient();
   await db.connect();

@@ -24,8 +24,8 @@ export interface LoanDocument {
   signature_status: string;
 }
 
-export async function getLoanDocument(client: SupabaseClient, userId: string, loanId: string, version?: number): Promise<LoanDocument | null> {
-  let query = client.from('loan_contract_documents').select('*').eq('user_id', userId).eq('loan_contract_id', loanId);
+export async function getLoanDocument(client: SupabaseClient, loanId: string, version?: number): Promise<LoanDocument | null> {
+  let query = client.from('loan_contract_documents').select('*').eq('loan_contract_id', loanId);
   if (version) query = query.eq('version', version);
   const { data, error } = await query.order('version', { ascending: false }).limit(1).maybeSingle();
   if (error) throw new Error(`Falha ao consultar contrato: ${error.message}`);

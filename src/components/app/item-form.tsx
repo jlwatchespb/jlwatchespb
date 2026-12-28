@@ -59,7 +59,7 @@ async function shrinkImage(file: File): Promise<Blob> {
   }
 }
 
-export function ItemForm({ userId, initial = {}, returnTo }: { userId: string; initial?: ItemFormInitial; returnTo?: string }) {
+export function ItemForm({ initial = {}, returnTo }: { initial?: ItemFormInitial; returnTo?: string }) {
   const router = useRouter();
   const editing = !!initial.id;
   const [form, setForm] = useState({
@@ -100,7 +100,7 @@ export function ItemForm({ userId, initial = {}, returnTo }: { userId: string; i
     if (!photo) return undefined;
     try {
       const blob = await shrinkImage(photo);
-      const path = `${userId}/${crypto.randomUUID()}.jpg`;
+      const path = `loja/${crypto.randomUUID()}.jpg`;
       const { error: uploadError } = await createClient().storage.from('item-photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
       return uploadError ? null : path;
     } catch {

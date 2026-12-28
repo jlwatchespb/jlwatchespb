@@ -4,8 +4,8 @@ import path from 'node:path';
 
 const publicDir = path.resolve('public');
 const manifest = JSON.parse(fs.readFileSync(path.join(publicDir, 'manifest.json'), 'utf8'));
-assert.equal(manifest.name, 'CRM Voz');
-assert.equal(manifest.short_name, 'CRM Voz');
+assert.equal(manifest.name, 'JL Watches');
+assert.equal(manifest.short_name, 'JL Watches');
 assert.equal(manifest.display, 'standalone');
 assert.equal(manifest.id, '/');
 assert.equal(manifest.start_url, '/login');
@@ -23,7 +23,7 @@ for (const size of [192, 512]) {
 }
 
 const worker = fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8');
-assert.match(worker, /figocrm-public-v4/);
+assert.match(worker, /jlwatches-public-v1/);
 assert.match(worker, /PUBLIC_ASSETS/);
 assert.doesNotMatch(worker, /cache\.put\(.*\/api\//);
 assert.match(fs.readFileSync(path.join(publicDir, 'offline.html'), 'utf8'), /Nenhuma venda ou pagamento foi salvo/);

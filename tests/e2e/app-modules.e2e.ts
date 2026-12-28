@@ -4,7 +4,7 @@
 // E2E_INTERPRETER=llm | rules | auto (padrão: LLM se houver chave).
 
 import assert from 'assert';
-import { createTestUser, run, sql, test, TestUser } from './helpers';
+import { adminClient, anonClient, createTestUser, run, sql, test, TestUser } from './helpers';
 import { createCustomer, mergeProvisionalCustomer, updateCustomer } from '../../src/lib/domain/customers';
 import { createItem, mergeProvisionalItem } from '../../src/lib/domain/items';
 import { buildManualSaleCommand, buildManualTradeCommand } from '../../src/lib/domain/manual-deal-commands';
@@ -49,15 +49,10 @@ function nextMonth(iso: string): string {
 }
 const num = (v: unknown) => Number(v);
 
-test('fluxo 1: cadastro cria perfil (telefone, negócio) + teste de 7 dias; Home → Novo cliente → Carlos', async () => {
-  user = await createTestUser('app', { phone: '(83) 98888-7777', business_name: 'Figo Motos' });
-  const profile = await one<{ phone: string; business_name: string }>('SELECT phone, business_name FROM profiles WHERE id = $1', [user.id]);
-  assert.deepStrictEqual([profile.phone, profile.business_name], ['(83) 98888-7777', 'Figo Motos']);
-  const sub = await one<{ status: string; days: number }>(
-    `SELECT status, round(extract(epoch FROM trial_ends_at - now()) / 86400)::int AS days FROM subscriptions WHERE user_id = $1`,
-    [user.id]
-  );
-  assert.deepStrictEqual([sub.status, sub.days], ['trialing', 7]);
+test('fluxo 1: usuário novo tem perfil com telefone; Home → Novo cliente → Carlos', async () => {
+  user = await createTestUser('app', { phone: '(83) 98888-7777' });
+  const profile = await one<{ phone: string; is_active: boolean }>('SELECT phone, is_active FROM profiles WHERE id = $1', [user.id]);
+  assert.deepStrictEqual([profile.phone, profile.is_active], ['(83) 98888-7777', true]);
 
   const created = await createCustomer(user.client, user.id, { name: 'Carlos', phone: '(83) 99999-9999', address: 'Rua A, 10' });
   assert.ok(created.ok, !created.ok ? created.error : '');
@@ -66,7 +61,7 @@ test('fluxo 1: cadastro cria perfil (telefone, negócio) + teste de 7 dias; Home
   const dup = await createCustomer(user.client, user.id, { name: 'carlos' });
   assert.ok(!dup.ok && dup.duplicate?.id === ids.carlos, 'homônimo não é reaproveitado em silêncio: a tela pergunta');
 
-  const list = await listCustomers(user.client, user.id);
+  const list = await listCustomers(user.client);
   assert.deepStrictEqual(list.map((c) => [c.name, c.owes]), [['Carlos', 0]]);
 });
 
@@ -80,9 +75,9 @@ test('fluxo 2: nova mercadoria iPhone com compra 2000 + conserto 200 + frete 50 
   assert.ok(res.ok && res.costsSaved, !res.ok ? res.error : 'custos');
   ids.iphone = res.ok ? res.itemId : '';
 
-  const [item] = await listStock(user.client, user.id);
+  const [item] = await listStock(user.client);
   assert.deepStrictEqual([item.name, item.totalCost, item.targetSalePrice, item.statusLabel, item.imei], ['iPhone 13 128GB Preto', 2250, 2900, 'Disponível', '356938035643809']);
-  const dash = await getDashboard(user.client, user.id);
+  const dash = await getDashboard(user.client);
   assert.strictEqual(dash?.emMercadoria, 2250);
 });
 
@@ -125,7 +120,7 @@ test('fluxo 3: nova venda → Carlos → iPhone → 3200 → 1000 Pix → 4×550
   assert.ok(again.success && again.alreadyExecuted, 'duplo clique não duplica a venda');
   assert.strictEqual((await one<{ n: number }>('SELECT count(*)::int AS n FROM deals WHERE user_id = $1', [user.id])).n, 1);
 
-  const dash = await getDashboard(user.client, user.id);
+  const dash = await getDashboard(user.client);
   assert.deepStrictEqual([dash?.naRua, dash?.quantoGanhouMes, dash?.emMercadoria], [2200, 950, 0]);
 });
 
@@ -152,7 +147,7 @@ test('troca manual: entreguei Bros (17 mil), recebi XRE (22 mil), paguei 5 mil n
     [ids.tradeDeal]
   );
   assert.deepStrictEqual([xre.status, num(xre.acquisition_cost)], ['disponivel', 22000]);
-  const stock = await listStock(user.client, user.id, ['disponivel']);
+  const stock = await listStock(user.client, ['disponivel']);
   assert.deepStrictEqual(stock.map((s) => [s.name, s.statusLabel, s.totalCost]), [['Honda XRE 300', 'Recebido em troca', 22000]]);
   const cash = await sql<{ direction: string; amount: string }>('SELECT direction, amount FROM cash_movements WHERE deal_id = $1', [ids.tradeDeal]);
   assert.deepStrictEqual(cash.map((c) => [c.direction, num(c.amount)]), [['OUT', 5000]]);
@@ -200,7 +195,7 @@ test('fluxo 4: novo empréstimo → Carlos → 2000 → 500 de juros → 5×500 
   const again = await createLoanContract(user.client, input);
   assert.ok(again.success && again.alreadyExecuted && again.loanContractId === ids.loan, 'reenvio não duplica o empréstimo');
 
-  const dash = await getDashboard(user.client, user.id);
+  const dash = await getDashboard(user.client);
   assert.strictEqual(dash?.naRua, 2200 + 2500, '"A receber" inclui o empréstimo');
 });
 
@@ -231,7 +226,7 @@ test('empréstimo com % ao mês (juros simples) e banco recusando payload adulte
 });
 
 test('fluxo 5: receber pagamento → Carlos (2 dívidas, escolha explícita) → empréstimo → 500; parcial de 200 deixa 300', async () => {
-  const debts = await listOpenDebts(user.client, user.id, ids.carlos);
+  const debts = await listOpenDebts(user.client, ids.carlos);
   assert.deepStrictEqual(debts.map((d) => d.label).sort(), ['Empréstimo de R$ 2.000', 'iPhone 13 128GB Preto']);
   const loanDebt = debts.find((d) => d.loanContractId === ids.loan)!;
   const [first, second] = loanDebt.installments;
@@ -245,7 +240,7 @@ test('fluxo 5: receber pagamento → Carlos (2 dívidas, escolha explícita) →
   const inst2 = await one<{ status: string; balance: string }>('SELECT status, balance FROM installments WHERE id = $1', [second.id]);
   assert.deepStrictEqual([inst2.status, num(inst2.balance)], ['partially_paid', 300]);
 
-  const view = await getLoanDetail(user.client, user.id, ids.loan);
+  const view = await getLoanDetail(user.client, ids.loan);
   assert.deepStrictEqual([view?.paid, view?.balance, view?.statusLabel], [700, 1800, 'Em dia']);
 
   const over = await applySettlement(user.client, { kind: 'payment', receivableId: loanDebt.receivableId, installmentId: second.id, amount: 400, paymentMethod: 'pix', source: 'manual' });
@@ -273,7 +268,9 @@ test(`fluxo 6: voz contextual na tela do Carlos — "Ele pagou mais 500 do empr�
 });
 
 test(`voz: "Emprestei dois mil pro Pedro em cinco de quinhentos" cria o mesmo contrato do formulário (${label})`, async () => {
-  const res = await say('Emprestei dois mil pro Pedro em cinco de quinhentos.');
+  const ask = await say('Emprestei dois mil pro Pedro em cinco de quinhentos.');
+  assert.strictEqual(ask.assistant.status, 'needs_input', 'vencimento não é inventado');
+  const res = await say('Todo dia 10.');
   assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
   assert.match(res.humanResponse, /Emprestei R\$ 2\.000 pro Pedro/);
   const loan = await one<{ principal_amount: string; interest_amount: string; total_amount: string; installments_count: number; source: string; name: string }>(
@@ -288,7 +285,7 @@ test(`voz: "Emprestei dois mil pro Pedro em cinco de quinhentos" cria o mesmo co
 });
 
 test('histórico e telas do Carlos: venda, empréstimo, pagamentos e estorno; negócios com recebido / a receber', async () => {
-  const detail = await getCustomerDetail(user.client, user.id, ids.carlos);
+  const detail = await getCustomerDetail(user.client, ids.carlos);
   assert.ok(detail);
   if (!detail) return;
   assert.deepStrictEqual([detail.owes, detail.debts.length], [2200 + 1500, 2]);
@@ -297,7 +294,7 @@ test('histórico e telas do Carlos: venda, empréstimo, pagamentos e estorno; ne
   assert.ok(detail.next && detail.next.amount > 0);
   assert.strictEqual(detail.customer.address, 'Rua A, 10');
 
-  const deals = await listDeals(user.client, user.id);
+  const deals = await listDeals(user.client);
   const sale = deals.find((d) => d.id === ids.saleDeal)!;
   assert.deepStrictEqual([sale.title, sale.received, sale.toReceive], ['iPhone 13 128GB Preto', 1000, 2200]);
   const trade = deals.find((d) => d.id === ids.tradeDeal)!;
@@ -305,7 +302,7 @@ test('histórico e telas do Carlos: venda, empréstimo, pagamentos e estorno; ne
 });
 
 test('renegociar o empréstimo pela tela mantém histórico; quitar tudo marca o contrato como quitado', async () => {
-  const debts = await listOpenDebts(user.client, user.id, ids.carlos);
+  const debts = await listOpenDebts(user.client, ids.carlos);
   const loanDebt = debts.find((d) => d.loanContractId === ids.loan)!;
   const open = loanDebt.installments.filter((i) => i.open);
   const reneg = await renegotiateInstallments(user.client, {
@@ -320,25 +317,28 @@ test('renegociar o empréstimo pela tela mantém histórico; quitar tudo marca o
   assert.ok(payoff.success, payoff.error);
   const loan = await one<{ status: string }>('SELECT status FROM loan_contracts WHERE id = $1', [ids.loan]);
   assert.strictEqual(loan.status, 'paid');
-  assert.strictEqual((await getLoanDetail(user.client, user.id, ids.loan))?.statusLabel, 'Quitado');
+  assert.strictEqual((await getLoanDetail(user.client, ids.loan))?.statusLabel, 'Quitado');
 });
 
-test('fotos de mercadoria: bucket privado, pasta do próprio usuário, lida por URL assinada', async () => {
-  const path = `${user.id}/teste.jpg`;
+test('fotos de mercadoria: bucket privado, todo usuário ativo vê, inativo e visitante não', async () => {
+  const path = `loja/e2e-${Date.now()}.jpg`;
   const jpeg = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
-  const up = await user.client.storage.from('item-photos').upload(path, jpeg, { contentType: 'image/jpeg' });
-  assert.ifError(up.error);
-  const outside = await user.client.storage.from('item-photos').upload(`outro-usuario/teste.jpg`, jpeg, { contentType: 'image/jpeg' });
-  assert.ok(outside.error, 'não grava fora da própria pasta');
+  try {
+    assert.ifError((await user.client.storage.from('item-photos').upload(path, jpeg, { contentType: 'image/jpeg' })).error);
+    const colleague = await createTestUser('app-b');
+    assert.ifError((await colleague.client.storage.from('item-photos').download(path)).error);
+    const inactive = await createTestUser('app-c', {}, { active: false });
+    assert.ok((await inactive.client.storage.from('item-photos').download(path)).error, 'inativo não lê a foto');
+    assert.ok((await inactive.client.storage.from('item-photos').upload(`${path}-x.jpg`, jpeg, { contentType: 'image/jpeg' })).error, 'inativo não envia foto');
+    assert.ok((await anonClient().storage.from('item-photos').download(path)).error, 'visitante não lê a foto');
 
-  const other = await createTestUser('app-b');
-  const peek = await other.client.storage.from('item-photos').download(path);
-  assert.ok(peek.error, 'outro usuário não lê a foto');
-
-  const item = await createItem(user.client, user.id, { name: 'Notebook com foto', acquisitionCost: 1000, photoPath: path });
-  assert.ok(item.ok);
-  const listed = (await listStock(user.client, user.id)).find((i) => i.name === 'Notebook com foto');
-  assert.ok(listed?.photoUrl?.startsWith('http'), 'lista traz URL assinada');
+    const item = await createItem(user.client, user.id, { name: 'Notebook com foto', acquisitionCost: 1000, photoPath: path });
+    assert.ok(item.ok);
+    const listed = (await listStock(user.client)).find((i) => i.name === 'Notebook com foto');
+    assert.ok(listed?.photoUrl?.startsWith('http'), 'lista traz URL assinada');
+  } finally {
+    await adminClient().storage.from('item-photos').remove([path]);
+  }
 });
 
 // ------------------------------------------------------------------ voz não fica refém de cadastro
@@ -377,7 +377,8 @@ test(`voz: venda sem dizer o cliente vira "Cliente avulso"; empréstimo para nom
     'SELECT c.name, c.is_provisional FROM deals d JOIN customers c ON c.id = d.customer_id WHERE d.id = $1', [sale.dealId]);
   assert.deepStrictEqual([c.name, c.is_provisional], ['Cliente avulso', true]);
 
-  const loan = await say('Emprestei mil pro Jonas em duas de 600.');
+  assert.strictEqual((await say('Emprestei mil pro Jonas em duas de 600.')).assistant.status, 'needs_input', 'vencimento não é inventado');
+  const loan = await say('Todo dia 10.');
   assert.strictEqual(loan.assistant.status, 'executed', loan.humanResponse);
   const j = await one<{ id: string; is_provisional: boolean; total: string }>(
     `SELECT c.id, c.is_provisional, l.total_amount AS total FROM loan_contracts l JOIN customers c ON c.id = l.customer_id
@@ -394,7 +395,7 @@ test(`voz na tela do Carlos sem dizer o nome: "Vendi um fone por 100 no Pix" é 
 });
 
 test('vincular cliente avulso a um cadastro: dívidas, empréstimos e pagamentos passam; avulso some', async () => {
-  const debts = await listOpenDebts(user.client, user.id, ids.jonas);
+  const debts = await listOpenDebts(user.client, ids.jonas);
   const pay = await applySettlement(user.client, { kind: 'payment', receivableId: debts[0].receivableId, amount: 600, paymentMethod: 'pix', source: 'manual' });
   assert.ok(pay.success, pay.error);
 
@@ -408,7 +409,7 @@ test('vincular cliente avulso a um cadastro: dívidas, empréstimos e pagamentos
     const left = await sql(`SELECT 1 FROM ${table} WHERE customer_id = $1`, [ids.jonas]);
     assert.strictEqual(left.length, 0, `${table} passou para o cadastro`);
   }
-  const paulo = await getCustomerDetail(user.client, user.id, ids.paulo);
+  const paulo = await getCustomerDetail(user.client, ids.paulo);
   assert.ok(paulo?.timeline.some((e) => e.kind === 'payment' && e.amount === 600), 'pagamento aparece no histórico do cadastro');
   assert.ok(paulo?.debts.some((d) => d.kind === 'loan'));
 

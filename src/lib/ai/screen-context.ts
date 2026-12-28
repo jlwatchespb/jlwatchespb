@@ -38,7 +38,6 @@ export function parseScreenContext(raw: unknown): ScreenContext | undefined {
 
 export async function applyScreenContext(
   supabase: SupabaseClient,
-  userId: string,
   context: ConversationContext,
   screen: ScreenContext | undefined
 ): Promise<ConversationContext> {
@@ -47,7 +46,7 @@ export async function applyScreenContext(
   const labels: string[] = [];
 
   if (screen.customerId) {
-    const { data } = await supabase.from('customers').select('id, name').eq('id', screen.customerId).eq('user_id', userId).maybeSingle();
+    const { data } = await supabase.from('customers').select('id, name').eq('id', screen.customerId).maybeSingle();
     if (data) {
       if (next.lastCustomer?.id !== data.id) {
         // Outra pessoa na tela: dívida/negócio da conversa anterior não valem mais
@@ -65,7 +64,6 @@ export async function applyScreenContext(
       .from('loan_contracts')
       .select('id, customer_id, customers(name), receivables(id)')
       .eq('id', screen.loanContractId)
-      .eq('user_id', userId)
       .maybeSingle();
     const row = data as unknown as { id: string; customer_id: string; customers: { name: string } | null; receivables: Array<{ id: string }> } | null;
     if (row) {
@@ -80,7 +78,6 @@ export async function applyScreenContext(
       .from('receivables')
       .select('id, deal_id, customer_id, customers(name)')
       .eq('id', screen.receivableId)
-      .eq('user_id', userId)
       .maybeSingle();
     const row = data as unknown as { id: string; deal_id: string | null; customer_id: string; customers: { name: string } | null } | null;
     if (row) {
@@ -92,7 +89,7 @@ export async function applyScreenContext(
   }
 
   if (screen.itemId) {
-    const { data } = await supabase.from('items').select('id, name').eq('id', screen.itemId).eq('user_id', userId).maybeSingle();
+    const { data } = await supabase.from('items').select('id, name').eq('id', screen.itemId).maybeSingle();
     if (data) {
       next.lastItem = { id: data.id, name: data.name, type: 'item' };
       labels.push(`mercadoria ${data.name}`);
