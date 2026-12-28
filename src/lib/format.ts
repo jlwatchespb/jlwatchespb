@@ -55,15 +55,10 @@ export function parsePercentInput(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-/** "¥ 24.035" (iene, sem centavos quando inteiro). */
-export function formatYen(value: number | null | undefined): string {
-  return `¥ ${Number(value ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}`;
-}
-
-/** Lê a cotação digitada ("0,035" ou "0.035"), com até 6 casas. */
+/** Lê a cotação digitada ("0,035" ou "0.035"), com até 8 casas. */
 export function parseRateInput(raw: string): number | null {
   const text = raw.trim().replace(',', '.');
-  if (!/^\d+(\.\d{1,6})?$/.test(text)) return null;
+  if (!/^\d+(\.\d{1,8})?$/.test(text)) return null;
   const value = Number(text);
   return value > 0 ? value : null;
 }

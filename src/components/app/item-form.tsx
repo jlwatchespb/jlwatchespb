@@ -1,29 +1,18 @@
 'use client';
 // Cadastro/edição de mercadoria. Serve para vários mercados: os campos de identificação mudam
-// conforme a categoria (IMEI para celular, placa/ano para veículo, série para máquina).
+// conforme o tipo cadastrado em Configurações (IMEI, placa/ano, número de série).
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Camera, Plus, Trash2 } from 'lucide-react';
 import { createItemFormAction, updateItemFormAction } from '@/app/actions/items';
 import { createClient } from '@/lib/supabase/client';
+import { itemTypeOptions, type ItemType, type ItemTypeField } from '@/lib/domain/item-types';
 import { COST_CATEGORIES, costCategoryLabel } from '@/lib/domain/views';
 import { formatBRL, moneyInputValue, parseMoneyInput } from '@/lib/format';
 import { toCents } from '@/lib/finance/money';
 import { Alert, Row } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
 import { MoneyField, SelectField, TextAreaField, TextField } from '@/components/ui/form';
-
-const CATEGORIES = [
-  { value: '', label: 'Escolha (opcional)' },
-  { value: 'relogio', label: 'Relógio' },
-  { value: 'celular', label: 'Celular / eletrônico pequeno' },
-  { value: 'moto', label: 'Moto' },
-  { value: 'carro', label: 'Carro' },
-  { value: 'eletronico', label: 'Eletrônico' },
-  { value: 'peca', label: 'Peça' },
-  { value: 'maquina', label: 'Máquina / ferramenta' },
-  { value: 'outro', label: 'Outro' },
-];
 
 export interface ItemFormInitial {
   id?: string;
@@ -60,7 +49,7 @@ async function shrinkImage(file: File): Promise<Blob> {
   }
 }
 
-export function ItemForm({ initial = {}, returnTo }: { initial?: ItemFormInitial; returnTo?: string }) {
+export function ItemForm({ types, initial = {}, returnTo }: { types: ItemType[]; initial?: ItemFormInitial; returnTo?: string }) {
   const router = useRouter();
   const editing = !!initial.id;
   const [form, setForm] = useState({
@@ -86,11 +75,10 @@ export function ItemForm({ initial = {}, returnTo }: { initial?: ItemFormInitial
   const [savedId, setSavedId] = useState<string | null>(null);
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
-  const cat = form.category;
-  const showImei = cat === 'celular';
-  const showPlate = cat === 'moto' || cat === 'carro';
-  const showSerial = cat === 'relogio' || cat === 'celular' || cat === 'eletronico' || cat === 'maquina' || cat === 'peca';
-  const showAll = !cat || cat === 'outro';
+  // Sem tipo escolhido, mostra todos os campos de identificação
+  const fields = types.find((t) => t.code === form.category)?.fields;
+  const shows = (field: ItemTypeField) => !fields || fields.includes(field);
+  const vehicle = !!fields?.includes('placa') && !fields.includes('serie');
 
   const acquisition = parseMoneyInput(cost);
   const parsedCosts = extraCosts.map((c) => ({ ...c, value: parseMoneyInput(c.amount) }));
@@ -174,15 +162,15 @@ export function ItemForm({ initial = {}, returnTo }: { initial?: ItemFormInitial
       }}
     >
       <TextField label="Nome / descrição" required value={form.name} onChange={set('name')} placeholder="Seiko SBTR021 Crono" autoComplete="off" autoFocus={!editing} />
-      <SelectField label="Categoria" value={form.category} onChange={set('category')} options={CATEGORIES} />
+      <SelectField label="Tipo" value={form.category} onChange={set('category')} options={[{ value: '', label: 'Escolha (opcional)' }, ...itemTypeOptions(types, initial.category)]} hint="Cadastre outros tipos em Configurações" />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Marca" value={form.brand} onChange={set('brand')} autoComplete="off" placeholder={showPlate ? 'Honda' : 'Seiko'} />
-        <TextField label="Modelo" value={form.model} onChange={set('model')} autoComplete="off" placeholder={showPlate ? 'XRE 300' : 'SBTR021 Crono'} />
-        {showImei || showAll ? <TextField label="IMEI" inputMode="numeric" value={form.imei} onChange={set('imei')} autoComplete="off" hint="15 dígitos (*#06#)" /> : null}
-        {showSerial || showAll ? <TextField label="Número de série" value={form.serialNumber} onChange={set('serialNumber')} autoComplete="off" /> : null}
-        {showPlate || showAll ? <TextField label="Placa" value={form.plate} onChange={set('plate')} autoComplete="off" placeholder="ABC1D23" /> : null}
-        {showPlate || showAll ? <TextField label="Ano" inputMode="numeric" value={form.modelYear} onChange={set('modelYear')} autoComplete="off" placeholder="2022" /> : null}
+        <TextField label="Marca" value={form.brand} onChange={set('brand')} autoComplete="off" placeholder={vehicle ? 'Honda' : 'Seiko'} />
+        <TextField label="Modelo" value={form.model} onChange={set('model')} autoComplete="off" placeholder={vehicle ? 'XRE 300' : 'SBTR021 Crono'} />
+        {shows('imei') ? <TextField label="IMEI" inputMode="numeric" value={form.imei} onChange={set('imei')} autoComplete="off" hint="15 dígitos (*#06#)" /> : null}
+        {shows('serie') ? <TextField label="Número de série" value={form.serialNumber} onChange={set('serialNumber')} autoComplete="off" /> : null}
+        {shows('placa') ? <TextField label="Placa" value={form.plate} onChange={set('plate')} autoComplete="off" placeholder="ABC1D23" /> : null}
+        {shows('placa') ? <TextField label="Ano" inputMode="numeric" value={form.modelYear} onChange={set('modelYear')} autoComplete="off" placeholder="2022" /> : null}
         <TextField label="Identificação" value={form.identifier} onChange={set('identifier')} autoComplete="off" hint="Chassi, cor, código… o que ajudar a achar" />
       </div>
 

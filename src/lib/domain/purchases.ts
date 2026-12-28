@@ -1,7 +1,8 @@
-// Compras: pedidos de importação de relógios. Custos em iene POR UNIDADE; o frete entra uma vez só.
+// Compras: pedidos de qualquer país, moeda e tipo de mercadoria. Custos na moeda do pedido, POR UNIDADE; o frete entra uma vez só.
 // As contas daqui repetem as da RPC stock_purchase (centavos), para a tela mostrar o que vai para o estoque.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { findCurrency } from '@/lib/currencies';
 import { toCents, toReais } from '@/lib/finance/money';
 
 export const PURCHASE_STATUSES = [
@@ -20,17 +21,21 @@ export interface Payer {
 }
 
 export interface PurchaseLine {
-  brand: string;
+  /** Código do tipo cadastrado em Configurações. */
+  itemType: string;
+  brand: string | null;
+  /** Modelo ou descrição do produto. */
   model: string;
   color: string | null;
   quantity: number;
   /** Valor declarado pelo enviador: informativo, não entra no custo. */
-  declaredYen: number | null;
-  watchYen: number;
+  declaredValue: number | null;
+  unitValue: number;
   /** Preenchido quando a taxa de serviço foi informada em %. */
   servicePercent: number | null;
-  serviceYen: number;
-  freightYen: number;
+  serviceValue: number;
+  freightValue: number;
+  /** Imposto pago no Brasil, em reais. */
   importTax: number;
   targetSalePrice: number | null;
   payers: Payer[];
@@ -39,8 +44,13 @@ export interface PurchaseLine {
 export interface PurchaseInput {
   orderedOn: string;
   expectedOn: string | null;
+  originCountry: string;
+  /** Fornecedor ou quem envia. */
   origin: string | null;
   shippingMethod: string | null;
+  /** Código ISO (JPY, USD…). */
+  currency: string;
+  /** Quanto vale 1 unidade da moeda em reais. */
   exchangeRate: number;
   notes: string | null;
   items: PurchaseLine[];
@@ -52,24 +62,27 @@ export interface Purchase extends Omit<PurchaseInput, 'items'> {
   status: PurchaseStatus;
   receivedOn: string | null;
   stockedAt: string | null;
-  items: Array<PurchaseLine & { id: string; stockItems: Array<{ id: string; name: string }> }>;
+  items: Array<PurchaseLine & { id: string; typeName: string; stockItems: Array<{ id: string; name: string }> }>;
 }
 
 // ------------------------------------------------------------------ contas
 
-/** Iene × cotação em centavos de real, com o mesmo arredondamento do banco (metade para cima). */
-export function yenToCents(yen: number, exchangeRate: number): number {
-  const product = BigInt(Math.round(yen * 100)) * BigInt(Math.round(exchangeRate * 1_000_000));
-  return Number((product + BigInt(500_000)) / BigInt(1_000_000));
+export const purchaseItemName = (i: Pick<PurchaseLine, 'brand' | 'model'>) => [i.brand, i.model].filter(Boolean).join(' ');
+
+/** Valor × cotação em centavos de real, com o mesmo arredondamento do banco (metade para cima). */
+export function convertToCents(value: number, exchangeRate: number): number {
+  const product = BigInt(Math.round(value * 100)) * BigInt(Math.round(exchangeRate * 100_000_000));
+  return Number((product + BigInt(50_000_000)) / BigInt(100_000_000));
 }
 
-/** Taxa de serviço em iene a partir do percentual (o iene não tem centavos). */
-export function serviceFromPercent(watchYen: number, percent: number): number {
-  return Math.round((watchYen * Math.round(percent * 100)) / 10_000);
+/** Taxa de serviço a partir do percentual; moedas como o iene não têm centavos. */
+export function serviceFromPercent(unitValue: number, percent: number, currency: string): number {
+  const step = findCurrency(currency)?.whole ? 1 : 100;
+  return Math.round((unitValue * step * Math.round(percent * 100)) / 10_000) / step;
 }
 
 export interface LineCost {
-  watch: number;
+  goods: number;
   service: number;
   freight: number;
   importTax: number;
@@ -79,15 +92,15 @@ export interface LineCost {
 }
 
 /** Custo de UMA unidade, em reais. */
-export function lineCost(line: Pick<PurchaseLine, 'watchYen' | 'serviceYen' | 'freightYen' | 'importTax' | 'targetSalePrice'>, exchangeRate: number): LineCost {
-  const watch = yenToCents(line.watchYen, exchangeRate);
-  const service = yenToCents(line.serviceYen, exchangeRate);
-  const freight = yenToCents(line.freightYen, exchangeRate);
+export function lineCost(line: Pick<PurchaseLine, 'unitValue' | 'serviceValue' | 'freightValue' | 'importTax' | 'targetSalePrice'>, exchangeRate: number): LineCost {
+  const goods = convertToCents(line.unitValue, exchangeRate);
+  const service = convertToCents(line.serviceValue, exchangeRate);
+  const freight = convertToCents(line.freightValue, exchangeRate);
   const tax = toCents(line.importTax);
-  const withoutTax = watch + service + freight;
+  const withoutTax = goods + service + freight;
   const total = withoutTax + tax;
   return {
-    watch: toReais(watch), service: toReais(service), freight: toReais(freight), importTax: toReais(tax),
+    goods: toReais(goods), service: toReais(service), freight: toReais(freight), importTax: toReais(tax),
     withoutTax: toReais(withoutTax), total: toReais(total),
     profit: line.targetSalePrice === null ? null : toReais(toCents(line.targetSalePrice) - total),
   };
@@ -108,7 +121,7 @@ export interface PurchaseTotals {
   units: number;
   cost: number;
   sale: number;
-  /** Lucro previsto só dos relógios com preço de venda. */
+  /** Lucro previsto só das mercadorias com preço de venda. */
   profit: number;
   unpriced: number;
   payers: Array<{ name: string; amount: number }>;
@@ -151,18 +164,24 @@ export function purchaseError(input: PurchaseInput): string | null {
   if (!ISO_DATE.test(input.orderedOn ?? '')) return 'Informe a data do pedido.';
   if (input.expectedOn && !ISO_DATE.test(input.expectedOn)) return 'Previsão de entrega inválida.';
   if (input.expectedOn && input.expectedOn < input.orderedOn) return 'A previsão de entrega não pode ser antes da data do pedido.';
-  if (!Number.isFinite(input.exchangeRate) || input.exchangeRate <= 0) return 'Informe a cotação do iene.';
-  if (input.exchangeRate >= 1) return 'Confira a cotação do iene: use o valor de 1 iene em reais (ex.: 0,035).';
-  if (!Array.isArray(input.items) || input.items.length === 0) return 'Adicione pelo menos um relógio.';
-  if (input.items.length > 100) return 'Um pedido aceita até 100 relógios diferentes.';
+  if (!input.originCountry?.trim()) return 'Informe o país de origem.';
+  if (input.originCountry.trim().length > 60) return 'O nome do país vai até 60 letras.';
+  const currency = findCurrency(input.currency);
+  if (!currency) return 'Escolha a moeda da compra.';
+  if (!Number.isFinite(input.exchangeRate) || input.exchangeRate <= 0 || input.exchangeRate >= 1000) return `Informe a cotação: quanto vale 1 ${currency.name} em reais.`;
+  if (currency.weak && input.exchangeRate >= 1) return `Confira a cotação: use o valor de 1 ${currency.name} em reais (ex.: 0,035).`;
+  if (currency.code === 'BRL' && input.exchangeRate !== 1) return 'Compra em real não usa cotação.';
+  if (!Array.isArray(input.items) || input.items.length === 0) return 'Adicione pelo menos uma mercadoria.';
+  if (input.items.length > 100) return 'Um pedido aceita até 100 mercadorias diferentes.';
   for (const [i, line] of input.items.entries()) {
-    const which = `Relógio ${i + 1}`;
-    if (!line.brand?.trim() || !line.model?.trim()) return `${which}: informe marca e modelo.`;
+    const which = `Mercadoria ${i + 1}`;
+    if (!line.itemType) return `${which}: escolha o tipo.`;
+    if (!line.model?.trim()) return `${which}: informe o modelo ou a descrição.`;
     if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 100) return `${which}: a quantidade vai de 1 a 100.`;
-    if (!isAmount(line.watchYen) || line.watchYen === 0) return `${which}: informe o valor do relógio em iene.`;
-    if (!isAmount(line.serviceYen) || !isAmount(line.freightYen) || !isAmount(line.importTax)) return `${which}: confira taxa de serviço, frete e importação.`;
+    if (!isAmount(line.unitValue) || line.unitValue === 0) return `${which}: informe o valor da mercadoria.`;
+    if (!isAmount(line.serviceValue) || !isAmount(line.freightValue) || !isAmount(line.importTax)) return `${which}: confira taxa de serviço, frete e importação.`;
     if (line.servicePercent !== null && !(line.servicePercent >= 0 && line.servicePercent <= 100)) return `${which}: a taxa de serviço vai de 0 a 100%.`;
-    if (line.declaredYen !== null && !isAmount(line.declaredYen)) return `${which}: valor declarado inválido.`;
+    if (line.declaredValue !== null && !isAmount(line.declaredValue)) return `${which}: valor declarado inválido.`;
     if (line.targetSalePrice !== null && !isAmount(line.targetSalePrice)) return `${which}: valor de venda inválido.`;
     if (line.payers.length > 10) return `${which}: até 10 pessoas na divisão.`;
     if (line.payers.some((p) => !p.name?.trim() || !(p.percent > 0))) return `${which}: informe nome e porcentagem de quem pagou.`;
@@ -175,16 +194,16 @@ export function purchaseError(input: PurchaseInput): string | null {
 // ------------------------------------------------------------------ leitura
 
 const SELECT =
-  'id, number, status, ordered_on, expected_on, received_on, origin, shipping_method, exchange_rate, notes, stocked_at, ' +
-  'purchase_items(id, position, brand, model, color, quantity, declared_yen, watch_yen, service_percent, service_yen, freight_yen, import_tax, target_sale_price, payers, items(id, name))';
+  'id, number, status, ordered_on, expected_on, received_on, origin_country, origin, shipping_method, currency, exchange_rate, notes, stocked_at, ' +
+  'purchase_items(id, position, item_type, brand, model, color, quantity, declared_value, unit_value, service_percent, service_value, freight_value, import_tax, target_sale_price, payers, item_types(name), items(id, name))';
 
 interface Row {
   id: string; number: number; status: PurchaseStatus; ordered_on: string; expected_on: string | null; received_on: string | null;
-  origin: string | null; shipping_method: string | null; exchange_rate: number; notes: string | null; stocked_at: string | null;
+  origin_country: string; origin: string | null; shipping_method: string | null; currency: string; exchange_rate: number; notes: string | null; stocked_at: string | null;
   purchase_items: Array<{
-    id: string; position: number; brand: string; model: string; color: string | null; quantity: number; declared_yen: number | null; watch_yen: number;
-    service_percent: number | null; service_yen: number; freight_yen: number; import_tax: number; target_sale_price: number | null; payers: Payer[];
-    items: Array<{ id: string; name: string }>;
+    id: string; position: number; item_type: string; brand: string | null; model: string; color: string | null; quantity: number; declared_value: number | null; unit_value: number;
+    service_percent: number | null; service_value: number; freight_value: number; import_tax: number; target_sale_price: number | null; payers: Payer[];
+    item_types: { name: string } | null; items: Array<{ id: string; name: string }>;
   }>;
 }
 
@@ -193,11 +212,11 @@ const orNull = (v: number | null) => (v === null ? null : Number(v));
 function toPurchase(row: Row): Purchase {
   return {
     id: row.id, number: row.number, status: row.status, orderedOn: row.ordered_on, expectedOn: row.expected_on, receivedOn: row.received_on,
-    origin: row.origin, shippingMethod: row.shipping_method, exchangeRate: Number(row.exchange_rate), notes: row.notes, stockedAt: row.stocked_at,
+    originCountry: row.origin_country, origin: row.origin, shippingMethod: row.shipping_method, currency: row.currency, exchangeRate: Number(row.exchange_rate), notes: row.notes, stockedAt: row.stocked_at,
     items: [...row.purchase_items].sort((a, b) => a.position - b.position).map((i) => ({
-      id: i.id, brand: i.brand, model: i.model, color: i.color, quantity: i.quantity,
-      declaredYen: orNull(i.declared_yen), watchYen: Number(i.watch_yen), servicePercent: orNull(i.service_percent), serviceYen: Number(i.service_yen),
-      freightYen: Number(i.freight_yen), importTax: Number(i.import_tax), targetSalePrice: orNull(i.target_sale_price),
+      id: i.id, itemType: i.item_type, typeName: i.item_types?.name ?? i.item_type, brand: i.brand, model: i.model, color: i.color, quantity: i.quantity,
+      declaredValue: orNull(i.declared_value), unitValue: Number(i.unit_value), servicePercent: orNull(i.service_percent), serviceValue: Number(i.service_value),
+      freightValue: Number(i.freight_value), importTax: Number(i.import_tax), targetSalePrice: orNull(i.target_sale_price),
       payers: i.payers.map((p) => ({ name: p.name, percent: Number(p.percent) })), stockItems: i.items ?? [],
     })),
   };
@@ -234,13 +253,13 @@ export async function savePurchase(supabase: SupabaseClient, input: PurchaseInpu
   if (invalid) return { ok: false, error: invalid };
   const { data, error } = await supabase.rpc('save_purchase', {
     p_payload: {
-      id: id ?? null, ordered_on: input.orderedOn, expected_on: input.expectedOn || null, origin: input.origin, shipping_method: input.shippingMethod,
-      exchange_rate: input.exchangeRate, notes: input.notes,
+      id: id ?? null, ordered_on: input.orderedOn, expected_on: input.expectedOn || null, origin_country: input.originCountry.trim(), origin: input.origin, shipping_method: input.shippingMethod,
+      currency: input.currency, exchange_rate: input.exchangeRate, notes: input.notes,
       items: input.items.map((l) => ({
-        brand: l.brand, model: l.model, color: l.color, quantity: l.quantity, declared_yen: l.declaredYen, watch_yen: l.watchYen,
+        item_type: l.itemType, brand: l.brand, model: l.model, color: l.color, quantity: l.quantity, declared_value: l.declaredValue, unit_value: l.unitValue,
         service_percent: l.servicePercent,
-        service_yen: l.servicePercent === null ? l.serviceYen : serviceFromPercent(l.watchYen, l.servicePercent),
-        freight_yen: l.freightYen, import_tax: l.importTax, target_sale_price: l.targetSalePrice,
+        service_value: l.servicePercent === null ? l.serviceValue : serviceFromPercent(l.unitValue, l.servicePercent, input.currency),
+        freight_value: l.freightValue, import_tax: l.importTax, target_sale_price: l.targetSalePrice,
         payers: l.payers.map((p) => ({ name: p.name.trim(), percent: p.percent })),
       })),
     },

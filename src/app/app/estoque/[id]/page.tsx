@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Package, Pencil } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { getItemDetail, listAvailableItemOptions } from '@/lib/domain/app-data';
+import { itemTypeName, listItemTypes } from '@/lib/domain/item-types';
 import { CostPendingPanel, ProvisionalItemPanel } from '@/components/app/provisional-panels';
 import { formatBRL, formatDate } from '@/lib/format';
 import { ItemCostsPanel, ItemStatusToggle } from '@/components/app/item-panel';
@@ -18,12 +19,13 @@ const statusTone = { available: 'emerald', trade_in: 'sky', reserved: 'amber', s
 export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireSession();
-  const detail = await getItemDetail(supabase, id);
+  const [detail, types] = await Promise.all([getItemDetail(supabase, id), listItemTypes(supabase)]);
   if (!detail) notFound();
   const { item } = detail;
   const stock = item.isProvisional ? await listAvailableItemOptions(supabase) : [];
   const inStock = item.status === 'disponivel' || item.status === 'reservado';
   const attrs = [
+    ['Tipo', itemTypeName(types, item.category)],
     ['Marca', item.brand],
     ['Modelo', item.model],
     ['IMEI', item.imei],
@@ -88,7 +90,7 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
       ) : null}
       {detail.purchase ? (
         <p className="mt-4 text-base text-slate-300">
-          Importado no <Link className="text-emerald-300 underline underline-offset-4" href={`/app/compras/${detail.purchase.id}`}>pedido {detail.purchase.number}</Link>, recebido em {formatDate(detail.purchase.date)}.
+          Comprado no <Link className="text-emerald-300 underline underline-offset-4" href={`/app/compras/${detail.purchase.id}`}>pedido {detail.purchase.number}</Link>, recebido em {formatDate(detail.purchase.date)}.
         </p>
       ) : null}
       {detail.sale ? (

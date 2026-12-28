@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { requireSession } from '@/lib/auth/session';
 import { getItemDetail } from '@/lib/domain/app-data';
+import { listItemTypes } from '@/lib/domain/item-types';
 import { ItemForm } from '@/components/app/item-form';
 import { Alert, PageHeader } from '@/components/ui/layout';
 
@@ -10,7 +11,7 @@ export const metadata: Metadata = { title: 'Editar mercadoria' };
 export default async function EditItemPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireSession();
-  const detail = await getItemDetail(supabase, id);
+  const [detail, types] = await Promise.all([getItemDetail(supabase, id), listItemTypes(supabase)]);
   if (!detail) notFound();
   const { item } = detail;
   const editable = ['disponivel', 'reservado', 'em_preparacao'].includes(item.status);
@@ -20,6 +21,7 @@ export default async function EditItemPage({ params }: { params: Promise<{ id: s
       <PageHeader title="Editar mercadoria" back={`/app/estoque/${id}`} />
       {editable ? (
         <ItemForm
+          types={types}
           initial={{
             id: item.id,
             name: item.name,

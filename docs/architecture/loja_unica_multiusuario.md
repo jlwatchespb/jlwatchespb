@@ -6,7 +6,7 @@ Os relatórios e planos anteriores nesta pasta descrevem a versão multi-tenant 
 ## Quem acessa
 
 - Todos os usuários ativos têm o mesmo poder: veem, registram, editam e gerenciam outros usuários.
-- Não existe cadastro público. Um usuário ativo cria o outro em **Conta → Usuários**, com senha provisória.
+- Não existe cadastro público. Um usuário ativo cria o outro em **Configurações → Usuários**, com senha provisória.
 - O primeiro usuário é criado no computador com `npm run user:create`.
 - Toda conta nasce com `profiles.is_active = false`. Só o servidor (service role) ativa. Quem se cadastrar direto na
   API do Supabase continua sem ver nem gravar nada.

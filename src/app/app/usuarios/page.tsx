@@ -11,7 +11,7 @@ export default async function TeamPage() {
     .order('is_active', { ascending: false }).order('full_name');
   return (
     <div className="mx-auto max-w-xl">
-      <PageHeader title="Usuários" back="/app/conta" />
+      <PageHeader title="Usuários" back="/app/configuracoes" />
       <p className="text-base text-slate-300">Todos os usuários ativos veem e movimentam os mesmos dados da loja e também podem gerenciar esta lista.</p>
       <SectionTitle>Quem tem acesso</SectionTitle>
       {error ? <Alert>Não consegui carregar os usuários agora.</Alert> : (

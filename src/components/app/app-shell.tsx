@@ -17,11 +17,12 @@ const DESKTOP_LINKS = [
   { href: '/app/compras', label: 'Compras' },
   { href: '/app/negocios', label: 'Negócios' },
   { href: '/app/emprestimos', label: 'Empréstimos' },
-  { href: '/app/usuarios', label: 'Usuários' },
+  { href: '/app/configuracoes', label: 'Configurações' },
   { href: '/app/conta', label: 'Conta' },
 ];
 
 function isActive(pathname: string, href: string) {
+  if (href === '/app/configuracoes' && isActive(pathname, '/app/usuarios')) return true;
   return href === '/app' ? pathname === '/app' : pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -112,7 +113,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
             </button>
           </div>
           <NavItem href="/app/estoque" label="Estoque" active={isActive(pathname, '/app/estoque') || isActive(pathname, '/app/compras')} icon={<Package className="h-6 w-6" aria-hidden />} />
-          <NavItem href="/app/conta" label="Conta" active={isActive(pathname, '/app/conta') || isActive(pathname, '/app/usuarios')} icon={<UserRound className="h-6 w-6" aria-hidden />} />
+          <NavItem href="/app/conta" label="Conta" active={isActive(pathname, '/app/conta') || isActive(pathname, '/app/configuracoes')} icon={<UserRound className="h-6 w-6" aria-hidden />} />
         </div>
       </nav>
     </div>

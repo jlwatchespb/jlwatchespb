@@ -12,7 +12,7 @@ import { Choice } from '@/components/ui/form';
 
 const OFFLINE = 'Sem conexão. Atualize a tela e confira antes de tentar de novo.';
 
-export function PurchasePanel({ id, status, units, cost, withoutTax }: { id: string; status: PurchaseStatus; units: number; cost: number; withoutTax: number }) {
+export function PurchasePanel({ id, status, units, cost, withoutTax, national }: { id: string; status: PurchaseStatus; units: number; cost: number; withoutTax: number; national: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState<'stock' | 'cancel' | null>(null);
@@ -30,7 +30,7 @@ export function PurchasePanel({ id, status, units, cost, withoutTax }: { id: str
     router.refresh();
   });
   const change = (next: PurchaseStatus) => run(() => setPurchaseStatusAction(id, next));
-  const pieces = units === 1 ? '1 relógio' : `${units} relógios`;
+  const pieces = units === 1 ? '1 unidade' : `${units} unidades`;
 
   return (
     <div className="space-y-4">
@@ -61,7 +61,7 @@ export function PurchasePanel({ id, status, units, cost, withoutTax }: { id: str
           {confirming === 'stock' ? (
             <>
               <p className="text-base text-slate-200">Vão entrar no estoque <strong>{pieces}</strong>, com custo total de <strong>{formatBRL(cost)}</strong>. Depois disso, o pedido não pode mais ser alterado.</p>
-              {withoutTax > 0 ? <Alert tone="warning">{withoutTax === 1 ? '1 relógio está' : `${withoutTax} relógios estão`} sem taxa de importação. Se houve cobrança, edite o pedido antes.</Alert> : null}
+              {withoutTax > 0 && !national ? <Alert tone="warning">{withoutTax === 1 ? '1 unidade está' : `${withoutTax} unidades estão`} sem taxa de importação. Se houve cobrança, edite o pedido antes.</Alert> : null}
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="ghost" onClick={() => setConfirming(null)}>Voltar</Button>
                 <Button loading={pending} onClick={() => run(() => stockPurchaseAction(id))}>Confirmar entrada</Button>
@@ -69,7 +69,7 @@ export function PurchasePanel({ id, status, units, cost, withoutTax }: { id: str
             </>
           ) : (
             <>
-              <p className="text-base text-slate-300">Pedido recebido. Confira a taxa de importação cobrada e dê entrada.</p>
+              <p className="text-base text-slate-300">{national ? 'Pedido recebido. Confira os custos e dê entrada.' : 'Pedido recebido. Confira a taxa de importação cobrada e dê entrada.'}</p>
               <Button size="lg" className="w-full" onClick={() => setConfirming('stock')}><PackageCheck className="h-5 w-5" aria-hidden /> Dar entrada no estoque</Button>
             </>
           )}

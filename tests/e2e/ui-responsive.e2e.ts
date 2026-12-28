@@ -135,6 +135,8 @@ const ROUTES = () => [
   '/app/compras/nova',
   '/app/conta',
   '/app/usuarios',
+  '/app/configuracoes',
+  '/app/configuracoes/tipos',
   `/app/clientes/${ids.avulso}`,
   '/app/estoque?filtro=revisar',
 ];
@@ -199,7 +201,7 @@ for (const device of DEVICES) {
     assert.equal(await firstDueDate.getAttribute('min'), changedStartDate);
     assert.ok(await firstDueDate.evaluate((input) => typeof (input as HTMLInputElement).showPicker === 'function'), 'picker nativo ausente');
     await open(page, '/app/estoque/novo');
-    const selectHeight = await control('Categoria').evaluate((element) => element.getBoundingClientRect().height);
+    const selectHeight = await control('Tipo').evaluate((element) => element.getBoundingClientRect().height);
     assert.ok(Math.abs(selectHeight - 48) <= 1, `${device.name} Categoria: ${selectHeight}px`);
     await ctx.close();
   });
@@ -395,16 +397,28 @@ test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; cust
   await ctx.close();
 });
 
-test('Compras: pedido com dois relógios → concluído → entrada no estoque com o custo certo → pedido travado', async () => {
+test('Compras: tipo cadastrado em Configurações → pedido com duas mercadorias → concluído → entrada no estoque com o custo certo → pedido travado', async () => {
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
+  await open(page, '/app/configuracoes');
+  await page.getByRole('link', { name: /Tipos de mercadoria/ }).click();
+  await page.getByLabel('Nome do tipo').fill('Pulseira teste');
+  await page.getByRole('button', { name: 'Cadastrar tipo' }).click();
+  await page.getByRole('heading', { name: 'Pulseira teste' }).waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'tipos.png'), fullPage: true });
   await open(page, '/app/compras/nova');
-  await page.getByLabel('Origem').fill('RukaEnvia');
-  await page.getByLabel('Cotação do iene no dia').fill('0,035');
+  assert.strictEqual(await page.getByLabel('Moeda da compra').inputValue(), '', 'nenhum país vem escolhido');
+  await page.getByLabel('País de origem').fill('Estados Unidos');
+  assert.strictEqual(await page.getByLabel('Moeda da compra').inputValue(), 'USD');
+  await page.getByLabel('País de origem').fill('Japão');
+  assert.strictEqual(await page.getByLabel('Moeda da compra').inputValue(), 'JPY');
+  await page.getByLabel('Fornecedor').fill('RukaEnvia');
+  await page.getByLabel('Cotação do dia').fill('0,035');
+  await page.getByLabel('Tipo de mercadoria').selectOption({ label: 'Relógio' });
   await page.getByLabel('Marca').fill('Seiko');
-  await page.getByLabel('Modelo').fill('SBTR021 Crono');
-  await page.getByLabel('Cor').fill('Couro preto');
-  await page.getByLabel('Valor do relógio').fill('24.035');
+  await page.getByLabel('Modelo ou descrição').fill('SBTR021 Crono');
+  await page.getByLabel('Cor ou detalhe').fill('Couro preto');
+  await page.getByLabel('Valor da mercadoria').fill('24.035');
   await page.getByLabel('Frete').fill('1.370');
   await page.getByLabel('Taxa de serviço em').selectOption('fixed');
   await page.getByLabel('Taxa de serviço', { exact: true }).fill('2.500');
@@ -415,29 +429,30 @@ test('Compras: pedido com dois relógios → concluído → entrada no estoque c
   await page.getByText('R$ 1.126,52').first().waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-form.png'), fullPage: true });
 
-  await page.getByRole('button', { name: 'Adicionar relógio' }).click();
-  assert.strictEqual(await page.getByLabel('Frete').inputValue(), '1.370', 'repete as taxas do relógio anterior');
+  await page.getByRole('button', { name: 'Adicionar mercadoria' }).click();
+  assert.strictEqual(await page.getByLabel('Frete').inputValue(), '1.370', 'repete as taxas da mercadoria anterior');
   await page.getByRole('button', { name: 'Salvar pedido' }).click();
-  await page.getByText('Relógio 2: informe marca e modelo.').waitFor();
-  await page.getByLabel('Modelo').fill('SBTR015 Crono');
-  await page.getByLabel('Valor do relógio').fill('20.900');
+  await page.getByText('Mercadoria 2: informe o modelo ou a descrição.').waitFor();
+  await page.getByLabel('Tipo de mercadoria').selectOption({ label: 'Pulseira teste' });
+  await page.getByLabel('Modelo ou descrição').fill('SBTR015 Crono');
+  await page.getByLabel('Valor da mercadoria').fill('20.900');
   await page.getByLabel('Taxa de serviço em').selectOption('percent');
   await page.getByLabel('Taxa de serviço (%)').fill('15');
   await page.getByLabel('Valor de venda').fill('2.600');
   await page.getByRole('button', { name: 'Salvar pedido' }).click();
   await page.waitForURL((url) => /^\/app\/compras\/[0-9a-f-]{36}$/.test(url.pathname), { timeout: 15000 });
-  await page.getByRole('heading', { name: 'Relógios' }).waitFor();
+  await page.getByRole('heading', { name: 'Mercadorias' }).waitFor();
   assert.strictEqual(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'entrada só depois de concluído');
 
   await page.getByRole('radio', { name: 'Concluído' }).click();
   await page.getByRole('button', { name: 'Dar entrada no estoque' }).click();
-  await page.getByText('2 relógios').first().waitFor();
+  await page.getByText('2 unidades').first().waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-concluida.png'), fullPage: true });
   await page.getByRole('button', { name: 'Confirmar entrada' }).click();
   await page.getByText('Entrada no estoque feita.').waitFor({ timeout: 15000 });
   assert.strictEqual(await page.getByRole('link', { name: 'Editar pedido' }).count(), 0);
   await page.getByRole('link', { name: 'Ver no estoque' }).first().click();
-  await page.getByText(/Importado no/).waitFor({ timeout: 15000 });
+  await page.getByText(/Comprado no/).waitFor({ timeout: 15000 });
   for (const text of ['R$ 841,23', 'R$ 87,50', 'R$ 47,95', 'R$ 149,84', 'R$ 1.126,52']) assert.ok(await page.getByText(text).first().isVisible(), text);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-item.png'), fullPage: true });
   await open(page, '/app/compras');

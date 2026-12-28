@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
-import { listPurchases, purchaseStatusView, purchaseTotals } from '@/lib/domain/purchases';
+import { listPurchases, purchaseItemName, purchaseStatusView, purchaseTotals } from '@/lib/domain/purchases';
 import { todayISO } from '@/lib/domain/loan-plan';
 import { formatBRL, formatDate } from '@/lib/format';
 import { Badge, EmptyState, PageHeader } from '@/components/ui/layout';
@@ -25,7 +25,7 @@ export default async function PurchasesPage() {
         action={<ButtonLink href="/app/compras/nova" size="sm"><Plus className="h-5 w-5" aria-hidden /> Nova</ButtonLink>}
       />
       {purchases.length === 0 ? (
-        <EmptyState title="Nenhuma compra ainda." text="Registre um pedido de importação com todos os relógios dele. Quando chegar, você dá entrada no estoque com os custos já calculados.">
+        <EmptyState title="Nenhuma compra ainda." text="Registre um pedido de importação com todas as mercadorias dele, de qualquer país. Quando chegar, você dá entrada no estoque com os custos já calculados.">
           <ButtonLink href="/app/compras/nova">Registrar compra</ButtonLink>
         </EmptyState>
       ) : (
@@ -39,11 +39,11 @@ export default async function PurchasesPage() {
                   <span className="flex items-start justify-between gap-3">
                     <span className="min-w-0">
                       <span className="block text-lg font-semibold text-white">Pedido {p.number}</span>
-                      <span className="block truncate text-sm text-slate-400">{[formatDate(p.orderedOn), p.origin].filter(Boolean).join(' · ')}</span>
+                      <span className="block truncate text-sm text-slate-400">{[formatDate(p.orderedOn), p.originCountry, p.origin].filter(Boolean).join(' · ')}</span>
                     </span>
                     <Badge tone={view.tone}>{p.stockedAt ? 'No estoque' : view.label}</Badge>
                   </span>
-                  <span className="mt-3 block truncate text-base text-slate-200">{p.items.map((i) => `${i.brand} ${i.model}`).join(', ')}</span>
+                  <span className="mt-3 block truncate text-base text-slate-200">{p.items.map(purchaseItemName).join(', ')}</span>
                   <span className="mt-2 flex items-baseline justify-between gap-3">
                     <span className={`text-sm ${late ? 'text-rose-300' : 'text-slate-400'}`}>
                       {p.stockedAt || p.status === 'concluida' ? `Recebido em ${formatDate(p.receivedOn)}` : p.expectedOn ? `${late ? 'Atrasado: previsto' : 'Previsto'} para ${formatDate(p.expectedOn)}` : 'Sem previsão'}

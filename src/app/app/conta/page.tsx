@@ -17,10 +17,10 @@ export default async function AccountPage() {
     <div className="mx-auto max-w-xl">
       <PageHeader title="Conta" back="/app" />
 
-      <SectionTitle>Usuários</SectionTitle>
+      <SectionTitle>Configurações</SectionTitle>
       <Card>
-        <p className="mb-3 text-base text-slate-300">Crie acessos, troque senhas ou desative quem saiu da loja.</p>
-        <ButtonLink href="/app/usuarios" variant="secondary" className="w-full">Gerenciar usuários</ButtonLink>
+        <p className="mb-3 text-base text-slate-300">Tipos de mercadoria e usuários da loja.</p>
+        <ButtonLink href="/app/configuracoes" variant="secondary" className="w-full">Abrir configurações</ButtonLink>
       </Card>
 
       <SectionTitle>Seus dados</SectionTitle>

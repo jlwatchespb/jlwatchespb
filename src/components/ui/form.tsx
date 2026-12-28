@@ -114,7 +114,7 @@ export function MoneyField({
           onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, ''))}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
-          className={`${inputBase} ${singleLineHeight} tabular pl-12 text-lg font-semibold`}
+          className={`${inputBase} ${singleLineHeight} tabular ${symbol.length > 2 ? 'pl-16' : 'pl-12'} text-lg font-semibold`}
         />
       </div>
     </Field>

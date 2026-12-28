@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { createTradeAction } from '@/app/actions/deals';
 import type { CustomerOption, ItemOption } from '@/lib/domain/app-data';
+import { itemTypeOptions, type ItemType } from '@/lib/domain/item-types';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/domain/views';
 import { checkInstallmentPlan, tradeDifference, TradeDirection } from '@/lib/domain/manual-plan';
 import { formatBRL, moneyInputValue, parseMoneyInput } from '@/lib/format';
@@ -12,24 +13,19 @@ import type { PaymentMethod } from '@/types/domain';
 import { CustomerPicker, ItemPicker } from '@/components/app/pickers';
 import { DoneScreen, InstallmentPlanner, newInstallmentDraft, WizardStep, describeSchedule } from '@/components/app/wizard';
 import { Alert, Card, Row } from '@/components/ui/layout';
-import { Choice, MoneyField, TextField } from '@/components/ui/form';
+import { Choice, MoneyField, SelectField, TextField } from '@/components/ui/form';
 
 const TOTAL_STEPS = 5;
-const CATEGORY_OPTIONS = [
-  { value: 'celular', label: 'Celular' },
-  { value: 'moto', label: 'Moto' },
-  { value: 'carro', label: 'Carro' },
-  { value: 'outro', label: 'Outro' },
-];
 
-export function TradeWizard({ customers, items, today, initialCustomerId }: { customers: CustomerOption[]; items: ItemOption[]; today: string; initialCustomerId?: string }) {
+export function TradeWizard({ customers, items, types, today, initialCustomerId }: { customers: CustomerOption[]; items: ItemOption[]; types: ItemType[]; today: string; initialCustomerId?: string }) {
   const initialCustomer = customers.find((c) => c.id === initialCustomerId) ?? null;
   const [step, setStep] = useState(initialCustomer ? 2 : 1);
   const [customer, setCustomer] = useState<CustomerOption | null>(initialCustomer);
   const [itemOut, setItemOut] = useState<ItemOption | null>(null);
   const [outValue, setOutValue] = useState('');
   const [inName, setInName] = useState('');
-  const [inCategory, setInCategory] = useState('outro');
+  const typeOptions = itemTypeOptions(types);
+  const [inCategory, setInCategory] = useState(() => (typeOptions.find((t) => t.value === 'outro') ?? typeOptions[0])?.value ?? 'outro');
   const [inValue, setInValue] = useState('');
   const [who, setWho] = useState<TradeDirection | null>(null);
   const [now, setNow] = useState('');
@@ -132,7 +128,7 @@ export function TradeWizard({ customers, items, today, initialCustomerId }: { cu
     return (
       <WizardStep step={3} total={TOTAL_STEPS} title="O que você recebeu?" onBack={() => setStep(2)} onNext={() => setStep(4)} nextDisabled={!inName.trim() || inCents <= 0}>
         <TextField label="Mercadoria recebida" required value={inName} onChange={(e) => setInName(e.target.value)} placeholder="Honda XRE 300 2021" autoComplete="off" autoFocus />
-        <Choice label="Tipo" value={inCategory} onChange={setInCategory} options={CATEGORY_OPTIONS} columns={4} />
+        <SelectField label="Tipo" value={inCategory} onChange={(e) => setInCategory(e.target.value)} options={typeOptions} />
         <MoneyField label="Valor negociado" required value={inValue} onChange={setInValue} hint="Entra no seu estoque por esse valor" />
       </WizardStep>
     );

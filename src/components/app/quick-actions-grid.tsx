@@ -33,7 +33,7 @@ export function QuickActionsGrid() {
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneClass.sky}`}><Plane className="h-5 w-5" aria-hidden /></span>
         <span className="min-w-0">
           <span className="block text-sm font-semibold text-white">Compras</span>
-          <span className="block text-xs text-slate-400">Importações, custos e entrada no estoque</span>
+          <span className="block text-xs text-slate-400">Importações, compras nacionais e entrada no estoque</span>
         </span>
       </Link>
     </div>

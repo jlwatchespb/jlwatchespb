@@ -1,4 +1,4 @@
-// Cria um usuário ATIVO da loja (use para o primeiro acesso; os demais são criados em Conta → Usuários).
+// Cria um usuário ATIVO da loja (use para o primeiro acesso; os demais são criados em Configurações → Usuários).
 // Pergunta os dados no terminal: a senha não aparece na tela nem fica no histórico de comandos.
 // Uso: npm run user:create
 import readline from 'node:readline';

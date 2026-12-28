@@ -4,7 +4,7 @@ const STORE_TABLES = [
   'customers', 'items', 'item_costs', 'deals', 'cash_movements',
   'loan_contracts', 'receivables', 'payables', 'installments',
   'payments', 'adjustments', 'settlements', 'renegotiations',
-  'loan_contract_documents', 'purchases', 'purchase_items',
+  'loan_contract_documents', 'purchases', 'purchase_items', 'item_types',
 ] as const;
 
 /** Exporta os dados da loja (RLS só libera usuário ativo). Percorre todas as páginas. */
