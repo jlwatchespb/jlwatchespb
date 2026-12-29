@@ -90,11 +90,15 @@ export function firstName(fullName: string | null | undefined): string {
 /** Só dígitos → "(83) 99999-9999" quando tem 10/11 dígitos; senão devolve como veio. */
 export function formatPhone(raw: string | null | undefined): string {
   if (!raw) return '';
+  if (raw.startsWith('+')) return raw; // de outro país: já vem com o código
   const digits = raw.replace(/\D/g, '');
   if (digits.length === 11) return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
   if (digits.length === 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
   return raw;
 }
+
+/** Link de ligação; mantém o + dos números de outros países. */
+export const telHref = (raw: string) => `tel:${raw.replace(/[^\d+]/g, '')}`;
 
 /** Busca sem acento e sem caixa. */
 export function matchesSearch(query: string, ...fields: Array<string | null | undefined>): boolean {

@@ -5,86 +5,95 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { calculateItemCMVCents } from '@/lib/finance/cmv';
 import { toCents, toReais } from '@/lib/finance/money';
-import { COST_CATEGORIES } from '@/lib/domain/views';
+import { costTypesOf, fieldsOfType, listItemTypes } from '@/lib/domain/item-types';
+import { BASE_FIELDS, columnsFrom, type ItemField } from '@/lib/domain/item-fields';
+import { checkPhotos, photoColumns } from '@/lib/domain/item-photos';
 
 export interface ItemCostInput {
+  /** Nome do tipo de custo, como está no tipo da mercadoria. */
   category: string;
   description?: string | null;
   amount: number;
 }
 
+/** Status que o usuário escolhe na mão; vendido/recebido em troca vêm dos negócios. */
+export const EDITABLE_ITEM_STATUSES = [
+  { value: 'disponivel', label: 'Disponível' },
+  { value: 'reservado', label: 'Reservado' },
+] as const;
+export type EditableItemStatus = (typeof EDITABLE_ITEM_STATUSES)[number]['value'];
+
 export interface ItemInput {
+  /** Título. */
   name: string;
+  /** Sem valor, a mercadoria nova entra disponível e a existente fica como está. */
+  status?: EditableItemStatus;
   category?: string | null;
-  brand?: string | null;
-  model?: string | null;
   identifier?: string | null;
-  imei?: string | null;
-  serialNumber?: string | null;
-  plate?: string | null;
-  modelYear?: number | null;
+  /** Campos do tipo, por chave, como foram digitados; o que não vier fica como está. */
+  values?: Record<string, string>;
   acquisitionCost: number;
   targetSalePrice?: number | null;
   description?: string | null;
-  photoPath?: string | null;
+  /** Só no cadastro: mercadoria de um pedido de compra. Entra como “Em pedido”, e o custo vem na entrada no estoque. */
+  forPurchase?: boolean;
+  /** Só no cadastro: caminhos das imagens, a principal primeiro. Depois elas mudam por changeItemPhotos. */
+  photos?: string[];
 }
-
-/** Status que o usuário escolhe na mão; vendido/recebido em troca vêm dos negócios. */
-export const EDITABLE_ITEM_STATUSES = ['disponivel', 'reservado'] as const;
-export type EditableItemStatus = (typeof EDITABLE_ITEM_STATUSES)[number];
 
 const clean = (v: string | null | undefined, max: number) => {
   const t = (v ?? '').trim();
   return t ? t.slice(0, max) : null;
 };
 
-export function validateItemInput(input: ItemInput) {
+type Attributes = Parameters<typeof columnsFrom>[2];
+
+export function validateItemInput(input: ItemInput, fields: ItemField[] = BASE_FIELDS, before?: Attributes) {
   const name = clean(input.name, 160);
-  if (!name) return { ok: false as const, error: 'Informe o nome ou a descrição da mercadoria.' };
+  if (!name) return { ok: false as const, error: 'Informe o título da mercadoria.' };
   if (!(input.acquisitionCost >= 0) || !Number.isFinite(input.acquisitionCost)) {
     return { ok: false as const, error: 'Informe o valor de compra.' };
   }
   if (input.targetSalePrice !== null && input.targetSalePrice !== undefined && !(input.targetSalePrice >= 0)) {
     return { ok: false as const, error: 'Preço de venda inválido.' };
   }
-  const year = input.modelYear ?? null;
-  if (year !== null && (!Number.isInteger(year) || year < 1900 || year > 2100)) {
-    return { ok: false as const, error: 'Ano inválido.' };
-  }
-  const imei = clean(input.imei, 20);
-  if (imei && !/^\d{14,16}$/.test(imei.replace(/\D/g, ''))) return { ok: false as const, error: 'IMEI deve ter 15 dígitos.' };
-  const photo = clean(input.photoPath, 300);
+  if (input.status && !EDITABLE_ITEM_STATUSES.some((s) => s.value === input.status)) return { ok: false as const, error: 'Status inválido.' };
+  const typed = columnsFrom(fields, input.values ?? {}, before);
+  if (!typed.ok) return typed;
   return {
     ok: true as const,
     data: {
       name,
       category: clean(input.category, 60),
-      brand: clean(input.brand, 60),
-      model: clean(input.model, 80),
-      identifier: clean(input.identifier, 80),
-      imei: imei ? imei.replace(/\D/g, '') : null,
-      serial_number: clean(input.serialNumber, 80),
-      plate: clean(input.plate, 10)?.toUpperCase() ?? null,
-      model_year: year,
+      identifier: clean(input.identifier, 160),
+      ...typed.columns,
+      ...(input.status ? { status: input.status } : {}),
       acquisition_cost: toReais(toCents(input.acquisitionCost)),
       target_sale_price: input.targetSalePrice === null || input.targetSalePrice === undefined ? null : toReais(toCents(input.targetSalePrice)),
       description: clean(input.description, 1000),
-      photo_url: photo,
     },
   };
 }
 
-export function validateCost(cost: ItemCostInput): { ok: true; data: { category: string; description: string; amount: number } } | { ok: false; error: string } {
-  const category = COST_CATEGORIES.some((c) => c.value === cost.category) ? cost.category : null;
-  if (!category) return { ok: false, error: 'Escolha o tipo de custo.' };
+/** `costTypes`: os tipos de custo que a mercadoria aceita (costTypesOf). */
+export function validateCost(cost: ItemCostInput, costTypes: string[]): { ok: true; data: { category: string; description: string; amount: number } } | { ok: false; error: string } {
+  const category = costTypes.find((c) => c === cost.category);
+  if (!cost.category) return { ok: false, error: 'Escolha o tipo de custo.' };
+  if (!category) return { ok: false, error: `O custo “${String(cost.category).slice(0, 40)}” não existe neste tipo de mercadoria. Remova e adicione de novo.` };
   if (!(cost.amount > 0) || !Number.isFinite(cost.amount)) return { ok: false, error: 'Informe o valor do custo.' };
-  const label = COST_CATEGORIES.find((c) => c.value === category)!.label;
-  return { ok: true, data: { category, description: clean(cost.description, 200) ?? label, amount: toReais(toCents(cost.amount)) } };
+  return { ok: true, data: { category, description: clean(cost.description, 200) ?? category, amount: toReais(toCents(cost.amount)) } };
 }
 
 /** Custo total = compra + custos agregados (mesma regra do CMV do executor). */
 export function itemTotalCost(acquisitionCost: number, costs: Array<{ amount: number }>): number {
   return toReais(calculateItemCMVCents(toCents(acquisitionCost), costs.map((c) => ({ amountCents: toCents(c.amount) }))));
+}
+
+/** Margem = venda − custo total; a porcentagem é sobre o preço de venda. */
+export function saleMargin(salePrice: number, totalCost: number): { value: number; percent: number | null } {
+  const sale = toCents(salePrice);
+  const margin = sale - toCents(totalCost);
+  return { value: toReais(margin), percent: sale > 0 ? Math.round((margin / sale) * 1000) / 10 : null };
 }
 
 async function audit(supabase: SupabaseClient, userId: string, entity: string, id: string, action: string, after: unknown, before?: unknown) {
@@ -99,25 +108,33 @@ async function audit(supabase: SupabaseClient, userId: string, entity: string, i
   });
 }
 
+const readTypes = (supabase: SupabaseClient) => listItemTypes(supabase).catch(() => null);
+const TYPE_UNREAD = { ok: false as const, error: 'Não consegui consultar o tipo da mercadoria. Tente de novo.' };
+
 export async function createItem(
   supabase: SupabaseClient,
   userId: string,
   input: ItemInput,
   costs: ItemCostInput[] = []
 ): Promise<{ ok: true; itemId: string; costsSaved: boolean } | { ok: false; error: string }> {
-  const valid = validateItemInput(input);
+  const types = await readTypes(supabase);
+  if (!types) return TYPE_UNREAD;
+  const valid = validateItemInput(input, fieldsOfType(types, input.category));
   if (!valid.ok) return valid;
-  const validCosts = costs.map(validateCost);
+  const badPhotos = input.photos && checkPhotos(input.photos);
+  if (badPhotos) return { ok: false, error: badPhotos };
+  const row = { ...valid.data, ...(input.photos?.length ? photoColumns(input.photos) : {}), ...(input.forPurchase ? { status: 'em_preparacao', acquisition_cost: 0, cost_pending: true } : {}) };
+  const validCosts = costs.map((c) => validateCost(c, costTypesOf(types, input.category)));
   const badCost = validCosts.find((c) => !c.ok);
   if (badCost && !badCost.ok) return { ok: false, error: badCost.error };
 
   const { data, error } = await supabase
     .from('items')
-    .insert({ user_id: userId, ...valid.data, status: 'disponivel' })
+    .insert({ user_id: userId, status: 'disponivel', ...row })
     .select('id')
     .single();
   if (error || !data) return { ok: false, error: 'Não consegui salvar a mercadoria. Tente de novo.' };
-  await audit(supabase, userId, 'items', data.id, 'CREATE_ITEM', valid.data);
+  await audit(supabase, userId, 'items', data.id, 'CREATE_ITEM', row);
 
   let costsSaved = true;
   const rows = validCosts.filter((c) => c.ok).map((c) => ({ user_id: userId, item_id: data.id, ...(c as { data: { category: string; description: string; amount: number } }).data }));
@@ -133,41 +150,22 @@ export async function updateItem(
   supabase: SupabaseClient,
   userId: string,
   itemId: string,
-  input: ItemInput,
-  status?: EditableItemStatus
+  input: ItemInput
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const valid = validateItemInput(input);
-  if (!valid.ok) return valid;
-  const { data: before } = await supabase.from('items').select('*').eq('id', itemId).maybeSingle();
+  const [types, { data: before }] = await Promise.all([readTypes(supabase), supabase.from('items').select('*').eq('id', itemId).maybeSingle()]);
+  if (!types) return TYPE_UNREAD;
   if (!before) return { ok: false, error: 'Mercadoria não encontrada.' };
+  const valid = validateItemInput(input, fieldsOfType(types, input.category), before);
+  if (!valid.ok) return valid;
   if (!['disponivel', 'reservado', 'em_preparacao'].includes(before.status)) {
     return { ok: false, error: 'Mercadoria já vendida não pode ser alterada.' };
   }
 
-  const patch: Record<string, unknown> = { ...valid.data };
-  if (status && EDITABLE_ITEM_STATUSES.includes(status)) patch.status = status;
-
+  // Quem digita o custo aqui resolve a pendência
+  const patch = { ...valid.data, ...(before.cost_pending && valid.data.acquisition_cost > 0 ? { cost_pending: false } : {}) };
   const { error } = await supabase.from('items').update(patch).eq('id', itemId).in('status', ['disponivel', 'reservado', 'em_preparacao']);
   if (error) return { ok: false, error: 'Não consegui salvar as alterações.' };
   await audit(supabase, userId, 'items', itemId, 'UPDATE_ITEM', patch, before);
-  return { ok: true };
-}
-
-export async function setItemStatus(
-  supabase: SupabaseClient,
-  userId: string,
-  itemId: string,
-  status: EditableItemStatus
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!EDITABLE_ITEM_STATUSES.includes(status)) return { ok: false, error: 'Status inválido.' };
-  const { data, error } = await supabase
-    .from('items')
-    .update({ status })
-    .eq('id', itemId)
-    .in('status', ['disponivel', 'reservado'])
-    .select('id');
-  if (error || !data || data.length === 0) return { ok: false, error: 'Não consegui mudar o status dessa mercadoria.' };
-  await audit(supabase, userId, 'items', itemId, 'UPDATE_ITEM_STATUS', { status });
   return { ok: true };
 }
 
@@ -177,11 +175,12 @@ export async function addItemCost(
   itemId: string,
   cost: ItemCostInput
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const valid = validateCost(cost);
-  if (!valid.ok) return valid;
-  const { data: item } = await supabase.from('items').select('id, status').eq('id', itemId).maybeSingle();
+  const [types, { data: item }] = await Promise.all([readTypes(supabase), supabase.from('items').select('id, status, category').eq('id', itemId).maybeSingle()]);
+  if (!types) return TYPE_UNREAD;
   if (!item) return { ok: false, error: 'Mercadoria não encontrada.' };
   if (item.status === 'vendido') return { ok: false, error: 'Mercadoria já vendida: o custo do negócio já foi apurado.' };
+  const valid = validateCost(cost, costTypesOf(types, item.category));
+  if (!valid.ok) return valid;
 
   const { data, error } = await supabase.from('item_costs').insert({ user_id: userId, item_id: itemId, ...valid.data }).select('id').single();
   if (error || !data) return { ok: false, error: 'Não consegui salvar o custo.' };

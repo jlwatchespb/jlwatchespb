@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test_finance_v2.mjs && npm run test:unit",
     "test:finance": "node scripts/test_finance_v2.mjs",
-    "test:unit": "npx tsx tests/unit/domain.test.ts && npx tsx tests/unit/purchases.test.ts && npx tsx tests/unit/app-modules.test.ts && npx tsx tests/unit/pwa.test.ts && npx tsx tests/unit/pwned-password.test.ts",
+    "test:unit": "npx tsx tests/unit/domain.test.ts && npx tsx tests/unit/purchases.test.ts && npx tsx tests/unit/item-fields.test.ts && npx tsx tests/unit/customers.test.ts && npx tsx tests/unit/controls.test.ts && npx tsx tests/unit/app-modules.test.ts && npx tsx tests/unit/pwa.test.ts && npx tsx tests/unit/pwned-password.test.ts",
     "test:e2e": "npx tsx tests/e2e/finance-ops.e2e.ts && npx tsx tests/e2e/auth.e2e.ts && npx tsx tests/e2e/app-modules.e2e.ts && npx tsx tests/e2e/purchases.e2e.ts && npx tsx tests/e2e/rpc-security.e2e.ts",
     "test:security": "npx tsx tests/e2e/rpc-security.e2e.ts && npx tsx tests/e2e/purchases.e2e.ts",
     "db:migrate": "node scripts/apply_migrations.mjs",
@@ -33,6 +33,7 @@
     "pg": "^8.23.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "sonner": "^2.0.8",
     "zod": "^4.6.5"
   },
   "devDependencies": {

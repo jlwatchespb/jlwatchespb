@@ -54,6 +54,11 @@ const tones = {
   rose: 'text-rose-300',
   sky: 'text-sky-300',
   emerald: 'text-emerald-300',
+  buy: 'text-money-buy',
+  extra: 'text-money-extra',
+  total: 'text-money-total',
+  sale: 'text-money-sale',
+  profit: 'text-money-profit',
 };
 
 export function Stat({ label, value, tone = 'neutral', size = 'md' }: { label: string; value: ReactNode; tone?: keyof typeof tones; size?: 'md' | 'lg' }) {

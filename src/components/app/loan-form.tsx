@@ -13,7 +13,8 @@ import type { PaymentMethod } from '@/types/domain';
 import { CustomerPicker } from '@/components/app/pickers';
 import { Alert, Card, Row, SectionTitle } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
-import { Choice, DateField, MoneyField, TextAreaField, TextField } from '@/components/ui/form';
+import { DateField } from '@/components/ui/date-field';
+import { Choice, MoneyField, TextAreaField, TextField } from '@/components/ui/form';
 
 export function LoanForm({ customers, today, initialCustomerId }: { customers: CustomerOption[]; today: string; initialCustomerId?: string }) {
   const dialog = useDialog();
@@ -95,7 +96,7 @@ export function LoanForm({ customers, today, initialCustomerId }: { customers: C
 
       <div className="grid gap-4 sm:grid-cols-2">
         <MoneyField label="Valor emprestado" required value={principal} onChange={setPrincipal} />
-        <DateField label="Data" required value={startDate} max={today} onChange={(e) => setStartDate(e.target.value)} />
+        <DateField label="Data" required value={startDate} max={today} onChange={setStartDate} />
       </div>
 
       <Choice
@@ -127,7 +128,7 @@ export function LoanForm({ customers, today, initialCustomerId }: { customers: C
         required
         min={startDate}
         value={firstDueDate}
-        onChange={(e) => setFirstDueDate(e.target.value)}
+        onChange={setFirstDueDate}
         hint={firstDueDate ? `Dia de vencimento: todo dia ${Number(firstDueDate.slice(8, 10))}` : undefined}
       />
       <Choice label="Como o dinheiro saiu" value={method} onChange={setMethod} options={PAYMENT_METHOD_OPTIONS} columns={4} />

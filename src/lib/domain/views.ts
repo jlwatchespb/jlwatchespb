@@ -13,7 +13,7 @@ const ITEM_STATUS: Record<string, { key: ItemStatusKey; label: string }> = {
   disponivel: { key: 'available', label: 'Disponível' },
   reservado: { key: 'reserved', label: 'Reservado' },
   vendido: { key: 'sold', label: 'Vendido' },
-  em_preparacao: { key: 'preparing', label: 'Em preparação' },
+  em_preparacao: { key: 'preparing', label: 'Em pedido' },
   devolvido: { key: 'returned', label: 'Devolvido' },
 };
 
@@ -21,21 +21,6 @@ const ITEM_STATUS: Record<string, { key: ItemStatusKey; label: string }> = {
 export function itemStatusView(status: string, receivedInTrade = false): { key: ItemStatusKey; label: string } {
   if (status === 'disponivel' && receivedInTrade) return { key: 'trade_in', label: 'Recebido em troca' };
   return ITEM_STATUS[status] ?? { key: 'available', label: status };
-}
-
-export const COST_CATEGORIES: Array<{ value: string; label: string }> = [
-  { value: 'reparo', label: 'Conserto' },
-  { value: 'transporte', label: 'Frete' },
-  { value: 'pecas', label: 'Peça' },
-  { value: 'documentacao', label: 'Documentação' },
-  { value: 'servico', label: 'Serviço' },
-  { value: 'importacao', label: 'Importação' },
-  { value: 'estetica', label: 'Estética' },
-  { value: 'outros', label: 'Outro' },
-];
-
-export function costCategoryLabel(value: string): string {
-  return COST_CATEGORIES.find((c) => c.value === value)?.label ?? 'Outro';
 }
 
 // ------------------------------------------------------------------ pagamento

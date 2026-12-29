@@ -7,7 +7,6 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import {
   Home,
   Landmark,
-  ListChecks,
   Menu,
   Package,
   PanelLeftClose,
@@ -28,7 +27,6 @@ const groups: { label: string; links: Destination[] }[] = [
     label: 'Visão geral',
     links: [
       { href: '/app', label: 'Início', icon: Home },
-      { href: '/app/pendencias', label: 'Pendências', icon: ListChecks },
     ],
   },
   {
@@ -132,7 +130,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
       }}
       className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-400 hover:bg-white/10"
     >
-      {expanded ? <PanelLeftClose size={20} /> : <PanelLeftOpen size={20} />}
+      {expanded ? <PanelLeftClose className="size-5" /> : <PanelLeftOpen className="size-5" />}
     </button>
   );
 
@@ -147,11 +145,10 @@ function ShellFrame({ children }: { children: ReactNode }) {
                 key={href}
                 href={href}
                 aria-label={label}
-                title={compact ? label : undefined}
                 aria-current={isActive(pathname, href) ? 'page' : undefined}
                 className="nav-destination flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium text-slate-400 hover:bg-white/5 hover:text-white aria-[current=page]:bg-white/10 aria-[current=page]:text-white"
               >
-                <Icon size={20} aria-hidden />
+                <Icon className="size-5 shrink-0" aria-hidden />
                 {compact ? <span className="nav-tip">{label}</span> : label}
               </Link>
             ))}
@@ -162,7 +159,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className={`min-h-dvh print:pl-0 ${expanded ? 'lg:pl-[248px]' : 'lg:pl-[72px]'}`}>
+    <div className={`min-h-dvh print:pl-0 ${expanded ? 'lg:pl-62' : 'lg:pl-18'}`}>
       <a
         href="#conteudo"
         className="skip-link sr-only focus:not-sr-only focus:fixed focus:left-3 focus:z-[60] focus:rounded-xl focus:bg-white focus:px-4 focus:py-2 focus:text-black"
@@ -170,7 +167,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
         Pular para o conteúdo
       </a>
       <aside
-        className={`fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-white/10 bg-[#101010] px-[13px] py-4 lg:flex print:hidden ${expanded ? 'w-[248px]' : 'w-[72px]'}`}
+        className={`fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-white/10 bg-[#101010] px-[0.8125rem] py-4 lg:flex print:hidden ${expanded ? 'w-62' : 'w-18'}`}
       >
         <div className="mb-2 flex items-center justify-between">
           <Brand compact={!expanded} />
@@ -190,7 +187,7 @@ function ShellFrame({ children }: { children: ReactNode }) {
             setDrawer(true);
           }}
         >
-          <Menu size={21} /> Menu
+          <Menu className="size-5" /> Menu
         </button>
       </header>
       <dialog

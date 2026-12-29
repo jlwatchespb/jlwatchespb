@@ -81,7 +81,7 @@ test('lucro adulterado e custo adulterado no payload são ignorados pelo banco',
 test('CMV soma custos adicionais e múltiplos itens reais', async () => {
   const first = await seedItem(userA, 'Primeiro item do lote', 1200);
   const second = await seedItem(userA, 'Segundo item do lote', 700);
-  const cost = await userA.client.from('item_costs').insert({ user_id: userA.id, item_id: first, category: 'reparo', description: 'Conserto', amount: 150 });
+  const cost = await userA.client.from('item_costs').insert({ user_id: userA.id, item_id: first, category: 'Conserto', description: 'Conserto', amount: 150 });
   assert.ifError(cost.error);
   const { data, error } = await userA.client.rpc('execute_deal_transaction', {
     p_payload: { ...dealPayload(customerA, [first, second], 3000), recognized_profit: 99999 },

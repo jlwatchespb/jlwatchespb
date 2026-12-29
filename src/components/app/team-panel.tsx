@@ -9,7 +9,7 @@ import { TextField } from '@/components/ui/form';
 import { Alert, Badge, Card } from '@/components/ui/layout';
 
 export function NewMemberForm() {
-  const { state, submit, pending } = useAccountSave(createMemberAction);
+  const { state, submit, pending } = useAccountSave(createMemberAction, (res) => res.memberId && `/app/usuarios/${res.memberId}`);
   return (
     <form id="account-form" onSubmit={submit} className="space-y-4">
       <TextField label="Nome" name="fullName" required maxLength={120} autoComplete="off" />
@@ -52,14 +52,13 @@ export function MemberCard({ member }: { member: MemberView }) {
   const setActive = (active: boolean) =>
     startTransition(async () => {
       const res = await setMemberActiveAction(member.id, active);
-      if (res.ok) dialog.onSaved(active ? 'Usuário ativado.' : 'Usuário desativado.');
+      if (res.ok) dialog.onSaved(active ? 'Usuário ativado.' : 'Usuário desativado.', `/app/usuarios/${member.id}`);
       else setFeedback({ tone: 'error', text: res.error });
     });
   const savePassword = () =>
     startTransition(async () => {
       const res = await resetMemberPasswordAction(member.id, password);
       if (res.ok) {
-        dialog.clean();
         setPassword('');
         setPanel(null);
       }

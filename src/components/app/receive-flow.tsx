@@ -72,7 +72,7 @@ export function ReceiveFlow({
               startTransition(async () => {
                 const res = await undoSettlementAction(result.settlementId);
                 setUndone(res.message);
-                dialog.clean(); dialog.refresh();
+                dialog.refresh();
               })
             }
           >
@@ -158,7 +158,7 @@ export function ReceiveFlow({
         return;
       }
       setResult({ settlementId: res.settlementId, message: res.message });
-      dialog.clean(); dialog.refresh();
+      dialog.refresh();
     });
   };
 

@@ -3,11 +3,11 @@
 
 import { revalidatePath } from 'next/cache';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
-import { saveItemType, setItemTypeActive, type ItemTypeField } from '@/lib/domain/item-types';
+import { saveItemType, setItemTypeActive, type ItemTypeInput } from '@/lib/domain/item-types';
 
 const denied = { ok: false as const, error: NOT_AUTHENTICATED };
 
-export async function saveItemTypeAction(input: { name: string; fields: ItemTypeField[] }, code?: string) {
+export async function saveItemTypeAction(input: ItemTypeInput, code?: string) {
   const session = await actionSession();
   if (!session) return denied;
   const res = await saveItemType(session.supabase, input, code);

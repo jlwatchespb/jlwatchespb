@@ -40,7 +40,7 @@ export async function createCustomerAction(input: CreateCustomerInput): Promise<
 
     const result = await createCustomer(supabase, user.id, input, { allowDuplicate: true });
     if (!result.ok) return { error: result.error };
-    return { customer: result.customer as Customer };
+    return { customer: result.customer as unknown as Customer };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Erro ao cadastrar cliente.';
     return { error: message };

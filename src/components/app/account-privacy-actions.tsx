@@ -2,6 +2,7 @@
 
 import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
 import { Button } from '@/components/ui/button';
+import { SelectField, TextAreaField } from '@/components/ui/form';
 import { useState } from 'react';
 
 export function StoreExport() {
@@ -29,8 +30,8 @@ export function FeedbackForm() {
     finally { setPending(false); }
   }
   return <form id="feedback-form" onSubmit={submit} className="space-y-3">
-    <label className="block text-sm">Categoria<select value={category} onChange={(e) => setCategory(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 p-3"><option value="bug">Problema no app</option><option value="suggestion">Sugestão</option><option value="other">Outro</option></select></label>
-    <label className="block text-sm">Descrição<textarea value={description} onChange={(e) => setDescription(e.target.value)} minLength={10} maxLength={2000} required rows={4} className="mt-1 block w-full rounded-lg border border-slate-600 bg-slate-900 p-3" /></label>
+    <SelectField label="Categoria" value={category} onChange={setCategory} options={[{ value: 'bug', label: 'Problema no app' }, { value: 'suggestion', label: 'Sugestão' }, { value: 'other', label: 'Outro' }]} />
+    <TextAreaField label="Descrição" required value={description} onChange={(e) => setDescription(e.target.value)} minLength={10} maxLength={2000} rows={4} />
     <p className="text-xs text-slate-400">Não inclua senha, token, dados de cartão ou chaves de API.</p>
     <DialogFooter><Button type="submit" form="feedback-form" loading={pending}>{pending ? 'Enviando…' : 'Enviar relato'}</Button></DialogFooter>
     {message ? <p role="status" className="text-sm text-slate-200">{message}</p> : null}

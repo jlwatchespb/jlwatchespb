@@ -8,7 +8,8 @@ import { addDaysISO, formatBRL } from '@/lib/format';
 import { toCents } from '@/lib/finance/money';
 import { Alert, Card, Row } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
-import { Choice, DateField, TextField } from '@/components/ui/form';
+import { DateField } from '@/components/ui/date-field';
+import { Choice, TextField } from '@/components/ui/form';
 
 interface OpenInst {
   id: string;
@@ -52,7 +53,7 @@ export function RenegotiatePanel({ receivableId, open, today }: { receivableId: 
       }
       setMessage(res.message);
       setExpanded(false);
-      dialog.clean(); dialog.refresh();
+      dialog.refresh();
     });
   };
 
@@ -76,7 +77,7 @@ export function RenegotiatePanel({ receivableId, open, today }: { receivableId: 
       </Card>
       <div className="grid grid-cols-2 gap-3">
         <TextField label="Em quantas parcelas" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, '').slice(0, 3))} autoComplete="off" />
-        <DateField label="Primeiro vencimento" min={today} value={firstDueDate} onChange={(e) => setFirstDueDate(e.target.value)} />
+        <DateField label="Primeiro vencimento" min={today} value={firstDueDate} onChange={setFirstDueDate} />
       </div>
       {error ? <Alert>{error}</Alert> : null}
       <div className="grid grid-cols-2 gap-2">

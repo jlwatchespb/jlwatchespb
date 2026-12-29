@@ -12,7 +12,17 @@ import { Choice } from '@/components/ui/form';
 
 const OFFLINE = 'Sem conexão. Atualize a tela e confira antes de tentar de novo.';
 
-export function PurchasePanel({ id, status, units, cost, withoutTax, national }: { id: string; status: PurchaseStatus; units: number; cost: number; withoutTax: number; national: boolean }) {
+export interface PurchasePanelProps {
+  id: string;
+  status: PurchaseStatus;
+  units: number;
+  cost: number;
+  withoutTax: number;
+  national: boolean;
+}
+
+/** `unsaved`: há alterações na tela que ainda não estão no pedido; a entrada usaria os valores antigos e travaria o pedido. */
+export function PurchasePanel({ id, status, units, cost, withoutTax, national, unsaved = false }: PurchasePanelProps & { unsaved?: boolean }) {
   const dialog = useDialog();
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState<'stock' | 'cancel' | null>(null);
@@ -33,7 +43,7 @@ export function PurchasePanel({ id, status, units, cost, withoutTax, national }:
   const pieces = units === 1 ? '1 unidade' : `${units} unidades`;
 
   return (
-    <div data-immediate aria-busy={pending} className="space-y-4">
+    <div aria-busy={pending} className="space-y-4">
       <Choice
         label="Status do pedido"
         value={status}
@@ -58,10 +68,12 @@ export function PurchasePanel({ id, status, units, cost, withoutTax, national }:
 
       {status === 'concluida' ? (
         <Card className="space-y-3">
-          {confirming === 'stock' ? (
+          {unsaved ? (
+            <p className="text-base text-slate-300">Salve as alterações do pedido para liberar a entrada no estoque.</p>
+          ) : confirming === 'stock' ? (
             <>
               <p className="text-base text-slate-200">Vão entrar no estoque <strong>{pieces}</strong>, com custo total de <strong>{formatBRL(cost)}</strong>. Depois disso, o pedido não pode mais ser alterado.</p>
-              {withoutTax > 0 && !national ? <Alert tone="warning">{withoutTax === 1 ? '1 unidade está' : `${withoutTax} unidades estão`} sem taxa de importação. Se houve cobrança, edite o pedido antes.</Alert> : null}
+              {withoutTax > 0 && !national ? <Alert tone="warning">{withoutTax === 1 ? '1 unidade está' : `${withoutTax} unidades estão`} sem taxa de importação. Se houve cobrança, preencha no pedido e salve antes.</Alert> : null}
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="ghost" onClick={() => setConfirming(null)}>Voltar</Button>
                 <Button loading={pending} onClick={() => run(() => stockPurchaseAction(id))}>Confirmar entrada</Button>

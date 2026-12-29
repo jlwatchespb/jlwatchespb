@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { TextField } from '@/components/ui/form';
 
 export function ProfileForm({ fullName, phone }: { fullName: string; phone: string | null }) {
-  const { state, submit, pending } = useAccountSave(updateProfileAction);
+  const { state, submit, pending } = useAccountSave(updateProfileAction, () => '/app/conta/perfil');
   return (
     <form id="account-form" onSubmit={submit} className="space-y-4">
       <TextField label="Nome" name="fullName" required defaultValue={fullName} autoComplete="name" />
@@ -24,7 +24,7 @@ export function ProfileForm({ fullName, phone }: { fullName: string; phone: stri
 }
 
 export function StoreForm({ name, document, address, phone }: { name: string; document: string | null; address: string | null; phone: string | null }) {
-  const { state, submit, pending } = useAccountSave(updateStoreAction);
+  const { state, submit, pending } = useAccountSave(updateStoreAction, () => '/app/conta/loja');
   return (
     <form id="account-form" onSubmit={submit} className="space-y-4">
       <TextField label="Nome da loja" name="name" required maxLength={120} defaultValue={name} autoComplete="organization" />

@@ -1,14 +1,14 @@
 import { DialogHeader } from '@/components/ui/responsive-dialog';
 import Link from 'next/link';
-import { Package } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { getItemDetail, listAvailableItemOptions } from '@/lib/domain/app-data';
-import { itemTypeName, listItemTypes } from '@/lib/domain/item-types';
+import { BASE_FIELDS, formatField } from '@/lib/domain/item-fields';
+import { costTypesOf, fieldsOfType, itemTypeName, listItemTypes } from '@/lib/domain/item-types';
 import { CostPendingPanel, ProvisionalItemPanel } from '@/components/app/provisional-panels';
 import { formatBRL, formatDate } from '@/lib/format';
-import { ItemCostsPanel, ItemStatusToggle } from '@/components/app/item-panel';
-import { Badge, Card, Row, SectionTitle } from '@/components/ui/layout';
-import { ButtonLink } from '@/components/ui/button';
+import { ItemCostsPanel } from '@/components/app/item-panel';
+import { ItemImagesPanel } from '@/components/app/item-images';
+import { Badge, Card, Row } from '@/components/ui/layout';
 import { ItemForm } from '@/components/app/item-form';
 import { RecordTabs } from '@/components/ui/record-tabs';
 
@@ -23,15 +23,13 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
   const stock = item.isProvisional ? await listAvailableItemOptions(supabase) : [];
   const inStock = item.status === 'disponivel' || item.status === 'reservado';
   const editable = inStock || item.status === 'em_preparacao';
+  const fields = fieldsOfType(types, item.category);
   const attrs = [
     ['Tipo', itemTypeName(types, item.category)],
-    ['Marca', item.brand],
-    ['Modelo', item.model],
-    ['IMEI', item.imei],
-    ['Série', item.serialNumber],
-    ['Placa', item.plate],
-    ['Ano', item.modelYear ? String(item.modelYear) : null],
+    // Marca e modelo vindos de uma compra aparecem mesmo que o tipo não peça esses campos
+    ...[...BASE_FIELDS.filter((b) => !fields.some((f) => f.key === b.key)), ...fields].map((f) => [f.label, formatField(f, item.values[f.key])]),
     ['Identificação', item.identifier],
+    ['Preço de venda sugerido', item.targetSalePrice !== null ? formatBRL(item.targetSalePrice) : null],
   ].filter(([, v]) => v) as Array<[string, string]>;
 
   return (
@@ -42,79 +40,45 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
           <span className="flex flex-wrap gap-2">
             <Badge tone={statusTone[item.statusKey]}>{item.statusLabel}</Badge>
             {item.isProvisional ? <Badge tone="amber">Avulsa</Badge> : null}
-            {item.costPending ? <Badge tone="rose">Sem custo</Badge> : null}
+            {item.costPending && item.status !== 'em_preparacao' ? <Badge tone="rose">Sem custo</Badge> : null}
           </span>
         }
       />
-      <div data-immediate>
-        <CostPendingPanel itemId={item.id} name={item.name} needed={item.costPending} />
+      <div>
+        <CostPendingPanel itemId={item.id} name={item.name} needed={item.costPending && item.status !== 'em_preparacao'} />
         {item.isProvisional && <ProvisionalItemPanel item={{ id: item.id, name: item.name }} stock={stock} />}
       </div>
       <RecordTabs
         sections={[
           {
             label: 'Dados',
-            content: (
-              <>
-                {editable ? (
-                  <ItemForm initial={item} types={types} />
-                ) : (
+            content: editable ? (
+              <ItemForm initial={item} types={types} />
+            ) : (
+              <Card>
+                {attrs.map(([k, v]) => (
+                  <Row key={k} label={k} value={v} />
+                ))}
+                {item.description ? (
                   <>
-                    <div className="flex flex-wrap gap-4">
-                      {item.photoUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- URL assinada temporária
-                        <img
-                          src={item.photoUrl}
-                          alt={`Foto de ${item.name}`}
-                          className="h-28 w-28 shrink-0 rounded-2xl border border-white/10 object-cover"
-                        />
-                      ) : (
-                        <span className="flex h-28 w-28 shrink-0 items-center justify-center rounded-2xl bg-white/6 text-slate-500">
-                          <Package className="h-10 w-10" aria-hidden />
-                        </span>
-                      )}
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <Row label="Custo total" value={item.costPending ? 'Não informado' : formatBRL(item.totalCost)} strong tone="sky" />
-                        <Row label="Venda sugerida" value={item.targetSalePrice !== null ? formatBRL(item.targetSalePrice) : '—'} tone="emerald" />
-                        {!item.costPending && item.targetSalePrice !== null ? (
-                          <Row label="Margem" value={formatBRL(item.targetSalePrice - item.totalCost)} />
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {attrs.length > 0 || item.description ? (
-                      <>
-                        <SectionTitle>Detalhes</SectionTitle>
-                        <Card>
-                          {attrs.map(([k, v]) => (
-                            <Row key={k} label={k} value={v} />
-                          ))}
-                          {item.description ? <p className="mt-2 whitespace-pre-line text-base text-slate-300">{item.description}</p> : null}
-                        </Card>
-                      </>
-                    ) : null}
+                    <p className="mt-2 text-base text-slate-400">Descrição</p>
+                    <p className="whitespace-pre-line text-base text-white">{item.description}</p>
                   </>
-                )}
-                {inStock && (
-                  <div data-immediate className="mt-5 space-y-3 border-t border-white/10 pt-4">
-                    <p className="text-sm text-slate-400">A situação é atualizada imediatamente.</p>
-                    <ItemStatusToggle itemId={item.id} status={item.status as 'disponivel' | 'reservado'} />
-                    {item.status === 'disponivel' && (
-                      <ButtonLink variant="secondary" href={`/app/vendas/nova?item=${item.id}`}>
-                        Vender
-                      </ButtonLink>
-                    )}
-                  </div>
-                )}
-              </>
+                ) : null}
+                {attrs.length === 0 && !item.description ? <p className="text-slate-400">Sem outros dados.</p> : null}
+              </Card>
             ),
+          },
+          {
+            label: 'Imagens',
+            content: <ItemImagesPanel itemId={item.id} images={detail.images} editable={editable} />,
           },
           {
             label: 'Custos',
             content: (
-              <div data-immediate>
+              <div>
                 <p className="mb-3 text-sm text-slate-400">Valores já gravados. Alterações de custos são aplicadas imediatamente.</p>
-                <ItemCostsPanel itemId={item.id} acquisitionCost={item.acquisitionCost} costs={detail.costs} editable={inStock} />
+                <ItemCostsPanel itemId={item.id} acquisitionCost={item.acquisitionCost} salePrice={item.targetSalePrice} costPending={item.costPending} costs={detail.costs} costTypes={costTypesOf(types, item.category)} editable={inStock} />
               </div>
             ),
           },
@@ -134,11 +98,11 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
                 ) : null}
                 {detail.purchase ? (
                   <p className="mt-4 text-base text-slate-300">
-                    Comprado no{' '}
+                    {detail.purchase.date ? 'Comprado no' : 'Está no'}{' '}
                     <Link className="text-emerald-300 underline underline-offset-4" href={`/app/compras/${detail.purchase.id}`}>
                       pedido {detail.purchase.number}
                     </Link>
-                    , recebido em {formatDate(detail.purchase.date)}.
+                    {detail.purchase.date ? `, recebido em ${formatDate(detail.purchase.date)}.` : ', que ainda não deu entrada no estoque. O custo vem dele.'}
                   </p>
                 ) : null}
                 {detail.sale ? (

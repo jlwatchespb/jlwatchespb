@@ -32,7 +32,7 @@ export function RecordTabs({ sections, initial = 0 }: { sections: { label: strin
           onInvalidCapture={(e) => {
             e.preventDefault();
             const field = e.target as HTMLInputElement;
-            if (field.form?.querySelector(':invalid') !== field) return;
+            if (field.form?.querySelector('input:invalid, textarea:invalid') !== field) return;
             setActive(i);
             requestAnimationFrame(() => field.focus());
           }}

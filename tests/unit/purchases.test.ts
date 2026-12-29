@@ -43,6 +43,7 @@ assert.match(purchaseError(order({ originCountry: ' ' }))!, /país/);
 assert.match(purchaseError(order({ currency: '' }))!, /moeda/);
 assert.equal(purchaseError(order({ items: [line({ brand: null, itemType: 'peca' })] })), null, 'marca é opcional');
 assert.match(purchaseError(order({ items: [line({ itemType: '' })] }))!, /^Mercadoria 1: escolha o tipo/);
+assert.equal(purchaseError(order({ items: [line({ itemId: 'x', itemName: 'Relógio', itemType: '', model: '' })] })), null, 'mercadoria cadastrada já tem tipo e nome');
 assert.match(purchaseError(order({ items: [] }))!, /pelo menos uma mercadoria/);
 assert.match(purchaseError(order({ items: [line(), line({ model: ' ' })] }))!, /^Mercadoria 2: informe o modelo/);
 assert.match(purchaseError(order({ items: [line({ unitValue: NaN })] }))!, /valor da mercadoria/);
@@ -56,7 +57,7 @@ assert.equal(new Set(CURRENCIES.map((c) => c.code)).size, CURRENCIES.length);
 assert.deepEqual([currencyOfCountry(' japao'), currencyOfCountry('Suíça'), currencyOfCountry('Atlântida')], ['JPY', 'CHF', undefined]);
 assert.deepEqual([formatCurrency(24035, 'JPY'), formatCurrency(120.5, 'USD')], ['¥ 24.035', 'US$ 120,50']);
 
-const types: ItemType[] = [{ code: 'a', name: 'A', fields: [], active: true }, { code: 'b', name: 'B', fields: [], active: false }];
+const types: ItemType[] = [{ code: 'a', name: 'A', fields: [], costTypes: [], active: true }, { code: 'b', name: 'B', fields: [], costTypes: [], active: false }];
 assert.deepEqual(itemTypeOptions(types).map((o) => o.value), ['a'], 'tipo desativado sai das escolhas');
 assert.deepEqual(itemTypeOptions(types, 'b').map((o) => o.value), ['a', 'b'], 'mas continua onde já é usado');
 console.log('Compras: contas da planilha, divisão e validações conferidas.');

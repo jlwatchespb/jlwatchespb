@@ -7,7 +7,8 @@ import { addDaysISO, formatBRL, formatDate, parseMoneyInput } from '@/lib/format
 import { checkInstallmentPlan } from '@/lib/domain/manual-plan';
 import { toCents } from '@/lib/finance/money';
 import { Button, ButtonLink } from '@/components/ui/button';
-import { DateField, MoneyField, TextField } from '@/components/ui/form';
+import { DateField } from '@/components/ui/date-field';
+import { MoneyField, TextField } from '@/components/ui/form';
 
 export function WizardStep({
   step,
@@ -129,7 +130,7 @@ export function InstallmentPlanner({
         label="Primeiro vencimento"
         min={today}
         value={draft.firstDueDate}
-        onChange={(e) => onChange({ ...draft, firstDueDate: e.target.value })}
+        onChange={(firstDueDate) => onChange({ ...draft, firstDueDate })}
         hint={draft.firstDueDate ? `As próximas vencem todo dia ${Number(draft.firstDueDate.slice(8, 10))}` : undefined}
       />
       <p

@@ -2,16 +2,20 @@
 // Compra de qualquer país: dados do pedido + várias mercadorias. O custo em reais aparece enquanto digita,
 // com a mesma conta que a entrada no estoque usa.
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
-import { ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, PackageSearch, Plus, Trash2 } from 'lucide-react';
 import { savePurchaseAction } from '@/app/actions/purchases';
 import { COUNTRIES, CURRENCIES, currencyOfCountry, findCurrency, formatCurrency } from '@/lib/currencies';
 import { itemTypeOptions, type ItemType } from '@/lib/domain/item-types';
 import { lineCost, purchaseError, purchaseItemName, purchaseTotals, serviceFromPercent, type PurchaseInput, type PurchaseLine } from '@/lib/domain/purchases';
+import { NewProductDialog, SelectProductDialog, type PickedProduct } from '@/components/app/purchase-products';
+import { PurchasePanel, type PurchasePanelProps } from '@/components/app/purchase-panel';
 import { formatBRL, moneyInputValue, parseMoneyInput, parsePercentInput, parseRateInput } from '@/lib/format';
 import { Alert, Card, Row, SectionTitle } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
-import { DateField, MoneyField, SelectField, TextAreaField, TextField } from '@/components/ui/form';
+import { DateField } from '@/components/ui/date-field';
+import { MoneyField, SelectField, SuggestField, TextAreaField, TextField } from '@/components/ui/form';
 
 /** Nomes usados nos pedidos anteriores. */
 export interface PurchaseSuggestions {
@@ -22,6 +26,11 @@ export interface PurchaseSuggestions {
 
 interface LineDraft {
   key: number;
+  /** Mercadoria cadastrada; vazia só nos pedidos antigos, em que tipo, marca e modelo são da própria linha. */
+  itemId: string | null;
+  itemName: string | null;
+  /** Valor de compra que ela já tem no estoque e que o pedido vai substituir. */
+  currentCost: number | null;
   itemType: string;
   brand: string;
   model: string;
@@ -42,7 +51,7 @@ const percentText = (v: number) => String(v).replace('.', ',');
 function toDraft(key: number, line?: PurchaseLine): LineDraft {
   const percent = line?.servicePercent ?? null;
   return {
-    key, itemType: line?.itemType ?? '', brand: line?.brand ?? '', model: line?.model ?? '', color: line?.color ?? '', quantity: String(line?.quantity ?? 1),
+    key, itemId: line?.itemId ?? null, itemName: line?.itemName ?? null, currentCost: null, itemType: line?.itemType ?? '', brand: line?.brand ?? '', model: line?.model ?? '', color: line?.color ?? '', quantity: String(line?.quantity ?? 1),
     declared: moneyInputValue(line?.declaredValue), unit: moneyInputValue(line?.unitValue),
     serviceMode: percent === null && line?.serviceValue ? 'fixed' : 'percent',
     service: percent !== null ? percentText(percent) : moneyInputValue(line?.serviceValue || null),
@@ -58,7 +67,7 @@ function toLine(d: LineDraft, currency: string): PurchaseLine {
   const unitValue = amount(d.unit, 0);
   const servicePercent = d.serviceMode === 'percent' && d.service.trim() ? parsePercentInput(d.service) ?? NaN : null;
   return {
-    itemType: d.itemType, brand: d.brand.trim() || null, model: d.model.trim(), color: d.color.trim() || null, quantity: Number(d.quantity),
+    itemId: d.itemId, itemName: d.itemName, itemType: d.itemType, brand: d.brand.trim() || null, model: d.model.trim(), color: d.color.trim() || null, quantity: Number(d.quantity),
     declaredValue: amount(d.declared, null), unitValue, servicePercent,
     serviceValue: servicePercent !== null ? serviceFromPercent(unitValue, servicePercent, currency) : d.serviceMode === 'fixed' ? amount(d.service, 0) : 0,
     freightValue: amount(d.freight, 0), importTax: amount(d.tax, 0), targetSalePrice: amount(d.price, null),
@@ -70,8 +79,10 @@ function toLine(d: LineDraft, currency: string): PurchaseLine {
 const calculable = (l: PurchaseLine, rate: number | null): rate is number =>
   !!rate && l.unitValue > 0 && [l.unitValue, l.serviceValue, l.freightValue, l.importTax, l.targetSalePrice ?? 0, l.quantity].every(Number.isFinite);
 
-export function PurchaseForm({ id, number, initial, types, suggestions, today }: { id?: string; number?: number; initial?: PurchaseInput; types: ItemType[]; suggestions: PurchaseSuggestions; today: string }) {
+/** `panel`: status do pedido que já existe, mostrado acima dos dados. */
+export function PurchaseForm({ panel, number, initial, types, suggestions, today }: { panel?: PurchasePanelProps; number?: number; initial?: PurchaseInput; types: ItemType[]; suggestions: PurchaseSuggestions; today: string }) {
   const dialog = useDialog();
+  const id = panel?.id;
   const [orderedOn, setOrderedOn] = useState(initial?.orderedOn ?? today);
   const [expectedOn, setExpectedOn] = useState(initial?.expectedOn ?? '');
   const [rateText, setRateText] = useState(initial ? percentText(initial.exchangeRate) : '');
@@ -80,10 +91,14 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
   const [origin, setOrigin] = useState(initial?.origin ?? '');
   const [method, setMethod] = useState(initial?.shippingMethod ?? '');
   const [notes, setNotes] = useState(initial?.notes ?? '');
-  const [lines, setLines] = useState<LineDraft[]>(() => (initial ? initial.items.map((l, i) => toDraft(i, l)) : [toDraft(0)]));
-  const [open, setOpen] = useState<number | null>(initial && initial.items.length > 1 ? null : 0);
+  const [lines, setLines] = useState<LineDraft[]>(() => initial?.items.map((l, i) => toDraft(i, l)) ?? []);
+  const [open, setOpen] = useState<number | null>(initial?.items.length === 1 ? 0 : null);
+  const [dialogOpen, setDialogOpen] = useState<'new' | 'select' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const draft = JSON.stringify([orderedOn, expectedOn, rateText, country, currencyCode, origin, method, notes, lines]);
+  const [saved] = useState(draft);
 
   const currency = findCurrency(currencyCode);
   const symbol = currency?.symbol ?? '';
@@ -105,12 +120,19 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
   };
   const update = (key: number, patch: Partial<LineDraft>) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const nextKey = () => Math.max(-1, ...lines.map((l) => l.key)) + 1;
-  const add = () => {
-    // Mercadorias do mesmo pedido costumam repetir tipo, taxas, frete e quem pagou
-    const last = lines[lines.length - 1];
+  const add = (product: PickedProduct) => {
+    // Mercadorias do mesmo pedido costumam repetir taxas, frete e quem pagou
     const key = nextKey();
-    setLines([...lines, { ...last, key, model: '', color: '', quantity: '1', declared: '', unit: '', price: '' }]);
+    setLines([
+      ...lines,
+      {
+        ...(lines.at(-1) ?? toDraft(key)), key, itemId: product.id, itemName: product.name, currentCost: product.currentCost, itemType: product.category ?? '',
+        brand: '', model: '', color: '', quantity: '1', declared: '', unit: '', price: moneyInputValue(product.targetSalePrice),
+      },
+    ]);
     setOpen(key);
+    setError(null);
+    setDialogOpen(null);
   };
 
   const submit = async () => {
@@ -134,7 +156,7 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
         setSaving(false);
         return;
       }
-      dialog.onSaved('Pedido salvo.', id ? undefined : `/app/compras/${res.purchaseId}`);
+      dialog.onSaved('Pedido salvo.', `/app/compras/${res.purchaseId}`);
     } catch {
       setError('Sem conexão. Confira na lista de compras se o pedido foi salvo antes de tentar de novo.');
       setSaving(false);
@@ -142,24 +164,27 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
   };
 
   return (
-    <form id="purchase-form" noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <datalist id="compras-paises">{COUNTRIES.map((c) => <option key={c} value={c} />)}</datalist>
-      <datalist id="compras-origens">{suggestions.origins.map((o) => <option key={o} value={o} />)}</datalist>
-      <datalist id="compras-envios">{suggestions.methods.map((o) => <option key={o} value={o} />)}</datalist>
-      <datalist id="compras-pagadores">{suggestions.payers.map((o) => <option key={o} value={o} />)}</datalist>
-
+    <>
+    {panel ? <div className="mb-6"><PurchasePanel {...panel} unsaved={draft !== saved} /></div> : null}
+    <form id="purchase-form" noValidate className="space-y-4" onSubmit={(e) => {
+      e.preventDefault();
+      // Data digitada pela metade não pode ser salva como vazia
+      const date = e.currentTarget.querySelector<HTMLInputElement>('[data-date]:invalid');
+      if (date) date.reportValidity();
+      else void submit();
+    }}>
       <div className="grid grid-cols-2 gap-4">
-        <DateField label="Data do pedido" required value={orderedOn} onChange={(e) => setOrderedOn(e.target.value)} />
-        <DateField label="Previsão de entrega" min={orderedOn} value={expectedOn} onChange={(e) => setExpectedOn(e.target.value)} />
-        <TextField label="País de origem" required value={country} onChange={(e) => changeCountry(e.target.value)} list="compras-paises" autoComplete="off" placeholder="Digite ou escolha" maxLength={60} />
+        <DateField label="Data do pedido" required value={orderedOn} onChange={setOrderedOn} />
+        <DateField label="Previsão de entrega" min={orderedOn} value={expectedOn} onChange={setExpectedOn} />
+        <SuggestField label="País de origem" required value={country} onChange={changeCountry} suggestions={COUNTRIES} placeholder="Digite ou escolha" maxLength={60} />
         <SelectField
           label="Moeda da compra"
           value={currencyCode}
-          onChange={(e) => changeCurrency(e.target.value)}
+          onChange={changeCurrency}
           options={[...(currencyCode ? [] : [{ value: '', label: 'Escolha' }]), ...CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` }))]}
         />
-        <TextField label="Fornecedor" value={origin} onChange={(e) => setOrigin(e.target.value)} list="compras-origens" autoComplete="off" hint="Loja, site ou quem envia" maxLength={120} />
-        <TextField label="Método de envio" value={method} onChange={(e) => setMethod(e.target.value)} list="compras-envios" autoComplete="off" placeholder="Avião, navio, Correios…" maxLength={80} />
+        <SuggestField label="Fornecedor" value={origin} onChange={setOrigin} suggestions={suggestions.origins} hint="Loja, site ou quem envia" maxLength={120} />
+        <SuggestField label="Método de envio" value={method} onChange={setMethod} suggestions={suggestions.methods} placeholder="Avião, navio, Correios…" maxLength={80} />
       </div>
       {currency && !national ? <TextField label="Cotação do dia" required inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value.replace(/[^\d.,]/g, ''))} autoComplete="off" placeholder={currency.weak ? '0,035' : '5,50'} hint={`Quanto vale 1 ${currency.name} em reais`} /> : null}
 
@@ -181,34 +206,40 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-base font-semibold text-white">{index + 1}. {title}</span>
-                  <span className="block truncate text-sm text-slate-400">{[types.find((t) => t.code === line.itemType)?.name ?? 'Escolha o tipo', line.color.trim(), value.quantity > 1 ? `${value.quantity} unidades` : ''].filter(Boolean).join(' · ')}</span>
+                  <span className="block truncate text-sm text-slate-400">{[types.find((t) => t.code === line.itemType)?.name ?? (line.itemId ? '' : 'Escolha o tipo'), line.color.trim(), value.quantity > 1 ? `${value.quantity} unidades` : ''].filter(Boolean).join(' · ')}</span>
                 </span>
                 <span className="tabular shrink-0 text-base font-semibold text-white">{cost ? formatBRL(cost.total) : '—'}</span>
                 <ChevronDown className={`h-5 w-5 shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden />
               </button>
               {expanded ? (
                 <div id={`mercadoria-${line.key}`} className="space-y-4 border-t border-white/10 p-4">
-                  <SelectField
-                    label="Tipo de mercadoria"
-                    value={line.itemType}
-                    onChange={(e) => update(line.key, { itemType: e.target.value })}
-                    options={[...(line.itemType ? [] : [{ value: '', label: 'Escolha' }]), ...itemTypeOptions(types, line.itemType)]}
-                    hint="Cadastre outros tipos em Configurações"
-                  />
+                  {line.itemId ? (
+                    line.currentCost ? <p className="text-sm text-slate-400">Na entrada no estoque, o custo deste pedido substitui o valor de compra atual ({formatBRL(line.currentCost)}).</p> : null
+                  ) : (
+                    <>
+                      <SelectField
+                        label="Tipo de mercadoria"
+                        value={line.itemType}
+                        onChange={(itemType) => update(line.key, { itemType })}
+                        options={[...(line.itemType ? [] : [{ value: '', label: 'Escolha' }]), ...itemTypeOptions(types, line.itemType)]}
+                        hint="Cadastre outros tipos em Configurações"
+                      />
+                      <div className="grid grid-cols-2 gap-4">
+                        <TextField label="Marca" value={line.brand} onChange={(e) => update(line.key, { brand: e.target.value })} autoComplete="off" maxLength={60} />
+                        <TextField label="Modelo ou descrição" required value={line.model} onChange={(e) => update(line.key, { model: e.target.value })} autoComplete="off" maxLength={80} />
+                        <TextField label="Cor ou detalhe" value={line.color} onChange={(e) => update(line.key, { color: e.target.value })} autoComplete="off" maxLength={80} />
+                      </div>
+                    </>
+                  )}
+                  {value.quantity > 1 ? <p className="text-sm text-slate-400">Preencha os valores de uma unidade.{line.itemId ? ' As outras são cadastradas iguais a esta na entrada no estoque.' : ''}</p> : null}
                   <div className="grid grid-cols-2 gap-4">
-                    <TextField label="Marca" value={line.brand} onChange={(e) => update(line.key, { brand: e.target.value })} autoComplete="off" maxLength={60} />
-                    <TextField label="Modelo ou descrição" required value={line.model} onChange={(e) => update(line.key, { model: e.target.value })} autoComplete="off" maxLength={80} />
-                    <TextField label="Cor ou detalhe" value={line.color} onChange={(e) => update(line.key, { color: e.target.value })} autoComplete="off" maxLength={80} />
                     <TextField label="Quantidade" required inputMode="numeric" value={line.quantity} onChange={(e) => update(line.key, { quantity: e.target.value.replace(/\D/g, '') })} autoComplete="off" />
-                  </div>
-                  {value.quantity > 1 ? <p className="text-sm text-slate-400">Preencha os valores de uma unidade.</p> : null}
-                  <div className="grid grid-cols-2 gap-4">
                     <MoneyField symbol={symbol} label="Valor da mercadoria" required value={line.unit} onChange={(v) => update(line.key, { unit: v })} />
                     <MoneyField symbol={symbol} label="Frete" value={line.freight} onChange={(v) => update(line.key, { freight: v })} />
                     <SelectField
                       label="Taxa de serviço em"
                       value={line.serviceMode}
-                      onChange={(e) => update(line.key, { serviceMode: e.target.value as LineDraft['serviceMode'], service: '' })}
+                      onChange={(mode) => update(line.key, { serviceMode: mode as LineDraft['serviceMode'], service: '' })}
                       options={[{ value: 'percent', label: 'Porcentagem' }, { value: 'fixed', label: 'Valor fixo' }]}
                     />
                     {line.serviceMode === 'percent' ? (
@@ -221,7 +252,7 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
                     {national ? null : <MoneyField symbol={symbol} label="Valor declarado" value={line.declared} onChange={(v) => update(line.key, { declared: v })} hint="Informado pelo enviador; não entra no custo" />}
                   </div>
 
-                  <PayersField line={line} onChange={(payers) => update(line.key, { payers })} />
+                  <PayersField line={line} names={suggestions.payers} onChange={(payers) => update(line.key, { payers })} />
 
                   {cost ? (
                     <div className="border-t border-white/10 pt-2">
@@ -235,18 +266,20 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
                     </div>
                   ) : <p className="text-sm text-slate-400">Informe a moeda, a cotação e o valor da mercadoria para ver o custo em reais.</p>}
 
-                  {lines.length > 1 ? (
-                    <Button variant="ghost" className="w-full" onClick={() => { setLines(lines.filter((l) => l.key !== line.key)); setOpen(null); }}>
-                      <Trash2 className="h-5 w-5" aria-hidden /> Remover esta mercadoria
-                    </Button>
-                  ) : null}
+                  <Button variant="ghost" className="w-full" onClick={() => { setLines(lines.filter((l) => l.key !== line.key)); setOpen(null); }}>
+                    <Trash2 className="h-5 w-5" aria-hidden /> Tirar do pedido
+                  </Button>
                 </div>
               ) : null}
             </div>
           );
         })}
       </div>
-      <Button variant="secondary" className="w-full" onClick={add}><Plus className="h-5 w-5" aria-hidden /> Adicionar mercadoria</Button>
+      {lines.length === 0 ? <p className="text-slate-400">Cadastre uma mercadoria nova ou selecione uma que já está no estoque.</p> : null}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Button variant="secondary" onClick={() => setDialogOpen('new')}><Plus className="h-5 w-5" aria-hidden /> Adicionar mercadoria</Button>
+        <Button variant="secondary" onClick={() => setDialogOpen('select')}><PackageSearch className="h-5 w-5" aria-hidden /> Selecionar do estoque</Button>
+      </div>
 
       <TextAreaField label="Observações" value={notes} onChange={(e) => setNotes(e.target.value)} hint="Código de rastreio, vendedor…" maxLength={1000} />
 
@@ -261,10 +294,22 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
       {error ? <Alert>{error}</Alert> : null}
       <DialogFooter><Button form="purchase-form" type="submit" loading={saving}>{saving ? 'Salvando…' : id ? `Salvar pedido ${number}` : 'Salvar pedido'}</Button></DialogFooter>
     </form>
+    {dialogOpen === 'new' ? (
+      <NewProductDialog
+        types={types}
+        onClose={() => setDialogOpen(null)}
+        onCreated={(product) => {
+          add(product);
+          toast.success('Mercadoria cadastrada. Falta salvar o pedido.');
+        }}
+      />
+    ) : null}
+    {dialogOpen === 'select' ? <SelectProductDialog purchaseId={id} types={types} taken={lines.flatMap((l) => l.itemId ?? [])} onClose={() => setDialogOpen(null)} onSelect={add} /> : null}
+    </>
   );
 }
 
-function PayersField({ line, onChange }: { line: LineDraft; onChange: (payers: LineDraft['payers']) => void }) {
+function PayersField({ line, names, onChange }: { line: LineDraft; names: string[]; onChange: (payers: LineDraft['payers']) => void }) {
   const sum = line.payers.reduce((acc, p) => acc + (parsePercentInput(p.percent) ?? 0), 0);
   const add = () => onChange([...line.payers, { key: Math.max(-1, ...line.payers.map((p) => p.key)) + 1, name: '', percent: percentText(Math.max(0, Math.round((100 - sum) * 100) / 100)) }]);
   const set = (key: number, patch: Partial<LineDraft['payers'][number]>) => onChange(line.payers.map((p) => (p.key === key ? { ...p, ...patch } : p)));
@@ -274,7 +319,7 @@ function PayersField({ line, onChange }: { line: LineDraft; onChange: (payers: L
       <p aria-hidden className="text-base font-semibold text-white">Quem pagou a compra</p>
       {line.payers.map((p, i) => (
         <div key={p.key} className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2">
-          <TextField label={`Pessoa ${i + 1}`} value={p.name} onChange={(e) => set(p.key, { name: e.target.value })} list="compras-pagadores" autoComplete="off" maxLength={80} />
+          <SuggestField label={`Pessoa ${i + 1}`} value={p.name} onChange={(name) => set(p.key, { name })} suggestions={names} maxLength={80} />
           <TextField label="%" inputMode="decimal" value={p.percent} onChange={(e) => set(p.key, { percent: e.target.value.replace(/[^\d.,]/g, '') })} autoComplete="off" />
           <button type="button" aria-label={`Remover pessoa ${i + 1}`} onClick={() => onChange(line.payers.filter((x) => x.key !== p.key))} className="inline-flex h-12 w-11 items-center justify-center rounded-full text-slate-400 hover:bg-white/5 hover:text-rose-300">
             <Trash2 className="h-5 w-5" aria-hidden />

@@ -3,7 +3,7 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { Item, ItemStatus, ItemCostCategory } from '@/types/domain';
+import { Item, ItemStatus } from '@/types/domain';
 import { calculateCMV } from '@/lib/financial_engine';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
 import {
@@ -12,13 +12,12 @@ import {
   mergeProvisionalItem,
   resolveItemCost,
   createItem,
-  EditableItemStatus,
   ItemCostInput,
   ItemInput,
   removeItemCost,
-  setItemStatus,
   updateItem,
 } from '@/lib/domain/items';
+import { changeItemPhotos, type PhotoChange } from '@/lib/domain/item-photos';
 
 export interface CreateItemInput {
   name: string;
@@ -79,57 +78,6 @@ export async function createItemAction(input: CreateItemInput): Promise<{ item?:
   }
 }
 
-export async function addItemCostAction(input: {
-  itemId: string;
-  category: ItemCostCategory;
-  description: string;
-  amount: number;
-}): Promise<{ success: boolean; error?: string }> {
-  try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return { success: false, error: 'Não autenticado.' };
-    }
-
-    if (input.amount <= 0) {
-      return { success: false, error: 'O valor do custo deve ser positivo.' };
-    }
-
-    const { data, error } = await supabase
-      .from('item_costs')
-      .insert({
-        user_id: user.id,
-        item_id: input.itemId,
-        category: input.category,
-        description: input.description,
-        amount: input.amount,
-      })
-      .select('*')
-      .single();
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    // Registra auditoria
-    await supabase.from('audit_log').insert({
-      user_id: user.id,
-      entity_name: 'item_costs',
-      entity_id: data.id,
-      action_type: 'ADD_ITEM_COST',
-      source: 'MANUAL_WEB',
-      payload_after: data,
-    });
-
-    return { success: true };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erro ao adicionar custo ao item.';
-    return { success: false, error: message };
-  }
-}
-
 export async function getStockItemsAction(statusFilter?: ItemStatus[]): Promise<{ items: Item[]; error?: string }> {
   try {
     const supabase = await createClient();
@@ -183,16 +131,16 @@ export async function createItemFormAction(
   return createItem(session.supabase, session.user.id, input, costs);
 }
 
-export async function updateItemFormAction(itemId: string, input: ItemInput, status?: EditableItemStatus): Promise<Result> {
+export async function updateItemFormAction(itemId: string, input: ItemInput): Promise<Result> {
   const session = await actionSession();
   if (!session) return { ok: false, error: NOT_AUTHENTICATED };
-  return updateItem(session.supabase, session.user.id, itemId, input, status);
+  return updateItem(session.supabase, session.user.id, itemId, input);
 }
 
-export async function setItemStatusAction(itemId: string, status: EditableItemStatus): Promise<Result> {
+export async function changeItemPhotosAction(itemId: string, change: PhotoChange): Promise<Result> {
   const session = await actionSession();
   if (!session) return { ok: false, error: NOT_AUTHENTICATED };
-  return setItemStatus(session.supabase, session.user.id, itemId, status);
+  return changeItemPhotos(session.supabase, session.user.id, itemId, change);
 }
 
 export async function addItemCostFormAction(itemId: string, cost: ItemCostInput): Promise<Result> {

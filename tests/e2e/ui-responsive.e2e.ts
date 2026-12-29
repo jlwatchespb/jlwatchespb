@@ -11,7 +11,7 @@
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core';
 import { createServerClient } from '@supabase/ssr';
 import { createTestUser, env, run, test, TestUser, trackTestUser } from './helpers';
 import { createCustomer } from '../../src/lib/domain/customers';
@@ -45,9 +45,17 @@ let user: TestUser;
 let browser: Browser;
 let cookies: Array<{ name: string; value: string; url: string }> = [];
 const ids: Record<string, string> = {};
+/** Avisos do navegador (alert, confirm): o app não usa nenhum. */
+const browserAlerts: string[] = [];
+/** No computador as medidas ficam em 80%; aparelhos de toque continuam em 100%. */
+const scaleOf = (width: number) => (width >= 1024 ? 0.8 : 1);
 
 async function authedContext(width: number, height = DEVICE_MATRIX.find((device) => device.width === width)?.height ?? 900): Promise<BrowserContext> {
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'pt-BR', hasTouch: width < 1024 });
+  ctx.on('dialog', (d) => {
+    browserAlerts.push(d.message());
+    void d.dismiss();
+  });
   await ctx.addCookies(cookies);
   return ctx;
 }
@@ -58,6 +66,17 @@ async function open(page: Page, route: string) {
   const sheet = /^\/app\/(receber|(?:estoque|clientes|compras|vendas|trocas|emprestimos|negocios)\/[^/?]+(?:\/editar)?(?:\?|$))/.test(route);
   await page.locator(sheet ? 'dialog[open] h1' : 'main h1').first().waitFor({ timeout: 15_000 });
 }
+
+/** Escolhe uma opção na lista do sistema. */
+/** Rótulo exato, com ou sem o asterisco de obrigatório: "Tipo" não pega "Tipo de pulseira". */
+const byLabel = (scope: Page | Locator, label: string) => scope.getByLabel(new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\*)?$`));
+async function choose(scope: Page | Locator, label: string, option: string) {
+  await byLabel(scope, label).click();
+  await scope.getByRole('option', { name: option, exact: true }).click();
+  await scope.getByRole('listbox').waitFor({ state: 'hidden' });
+}
+const chosen = (scope: Page | Locator, label: string) => byLabel(scope, label).getAttribute('data-value');
+const br = (iso: string) => iso.split('-').reverse().join('/');
 
 async function applySafeArea(page: Page, device: DeviceProfile) {
   await page.addStyleTag({ content: `:root { --safe-top: ${device.safeTop}px !important; --safe-bottom: ${device.safeBottom}px !important; }` });
@@ -79,16 +98,16 @@ test('setup: usuário com cliente, estoque, venda parcelada e empréstimo', asyn
   assert.ifError(uploaded.error);
   for (const [model, value] of [['Presage', 2400], ['Prospex', 3100], ['5 Sports', 1550]] as const) {
     const item = await createItem(user.client, user.id, {
-      name: 'Seiko ' + model, category: 'relogio', brand: 'Seiko', model, identifier: 'JL-' + value, photoPath: ids.photo,
+      name: 'Seiko ' + model, category: 'relogio', values: { marca: 'Seiko', modelo: model }, identifier: 'JL-' + value, photos: [ids.photo],
       acquisitionCost: value - 600, targetSalePrice: value,
-    }, [{ category: 'reparo', amount: 50 }]);
+    }, [{ category: 'Conserto', amount: 50 }]);
     assert.ok(item.ok);
     ids[model] = item.itemId;
   }
   const carlos = await createCustomer(user.client, user.id, { name: 'Carlos Alberto', phone: '83999999999' });
   assert.ok(carlos.ok);
   ids.carlos = carlos.ok ? carlos.customer.id : '';
-  const iphone = await createItem(user.client, user.id, { name: 'iPhone 13 128GB Preto', acquisitionCost: 2000, targetSalePrice: 2900 }, [{ category: 'reparo', amount: 250 }]);
+  const iphone = await createItem(user.client, user.id, { name: 'iPhone 13 128GB Preto', acquisitionCost: 2000, targetSalePrice: 2900 }, [{ category: 'Conserto', amount: 250 }]);
   const samsung = await createItem(user.client, user.id, { name: 'Samsung A54', acquisitionCost: 900, targetSalePrice: 1500 });
   assert.ok(iphone.ok && samsung.ok);
   ids.iphone = iphone.ok ? iphone.itemId : '';
@@ -143,7 +162,6 @@ const ROUTES = () => [
   '/app/emprestimos/novo',
   `/app/emprestimos/${ids.loan}`,
   `/app/emprestimos/${ids.loan}/contrato`,
-  '/app/pendencias',
   `/app/receber?cliente=${ids.carlos}`,
   '/app/negocios',
   '/app/compras',
@@ -168,56 +186,83 @@ test('página inicial leva ao login; cadastro público e páginas de venda não 
 });
 
 for (const device of DEVICES) {
-  test(`campos de data ${device.name} ${device.width}x${device.height}: altura e valor nativo`, async () => {
+  test(`campos ${device.name} ${device.width}x${device.height}: altura, datas e listas próprias`, async () => {
     const ctx = await authedContext(device.width, device.height);
     const page = await ctx.newPage();
+    const scale = scaleOf(device.width);
     await open(page, '/app/emprestimos/novo');
-    const control = (label: string) => page.getByLabel(label);
     const fields = ['Valor emprestado', 'Data', 'Taxa sobre o valor (%)', 'Quantidade de parcelas', 'Primeiro vencimento'];
     const layout = await page.evaluate((labels) => {
       const controls = labels.map((label) => {
         const input = [...document.querySelectorAll('input')].find((element) => element.labels?.[0]?.textContent?.trim().startsWith(label));
-        if (!input) return { label, height: 0, fontSize: 0, clipped: true, type: '' };
+        if (!input) return { label, height: 0, fontSize: 0, clipped: true };
         const rect = input.getBoundingClientRect();
         return {
           label,
           height: rect.height,
           fontSize: Number.parseFloat(getComputedStyle(input).fontSize),
           clipped: input.scrollWidth > input.clientWidth + 2 || rect.right > innerWidth + 1,
-          type: input.type,
         };
       });
       return { controls, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     }, fields);
     assert.ok(layout.overflow <= 1, `${device.name}: overflow horizontal ${layout.overflow}px`);
     for (const field of layout.controls) {
-      assert.ok(Math.abs(field.height - 48) <= 1, `${device.name} ${field.label}: ${field.height}px`);
-      assert.ok(field.fontSize >= 16, `${device.name} ${field.label}: fonte ${field.fontSize}px`);
+      assert.ok(Math.abs(field.height - 48 * scale) <= 1, `${device.name} ${field.label}: ${field.height}px`);
+      assert.ok(field.fontSize >= 16 * scale, `${device.name} ${field.label}: fonte ${field.fontSize}px`);
       assert.ok(!field.clipped, `${device.name} ${field.label}: campo cortado`);
     }
-    assert.equal(layout.controls[1].type, 'date');
-    assert.equal(layout.controls[4].type, 'date');
-    const startDate = control('Data');
-    const firstDueDate = control('Primeiro vencimento');
-    const today = await startDate.inputValue();
-    const previous = new Date(`${today}T12:00:00Z`);
-    previous.setUTCDate(previous.getUTCDate() - 1);
-    const changedStartDate = previous.toISOString().slice(0, 10);
-    await startDate.fill(changedStartDate);
-    assert.equal(await startDate.inputValue(), changedStartDate);
-    assert.equal(await startDate.getAttribute('max'), today);
-    const due = await firstDueDate.inputValue();
-    const next = new Date(`${due}T12:00:00Z`);
-    next.setUTCDate(next.getUTCDate() + 1);
-    const changedDueDate = next.toISOString().slice(0, 10);
-    await firstDueDate.fill(changedDueDate);
-    assert.equal(await firstDueDate.inputValue(), changedDueDate);
-    assert.match(await firstDueDate.inputValue(), /^\d{4}-\d{2}-\d{2}$/);
-    assert.equal(await firstDueDate.getAttribute('min'), changedStartDate);
-    assert.ok(await firstDueDate.evaluate((input) => typeof (input as HTMLInputElement).showPicker === 'function'), 'picker nativo ausente');
+    const startDate = page.getByLabel('Data', { exact: false }).first();
+    const firstDueDate = page.getByLabel('Primeiro vencimento');
+    const today = (await startDate.getAttribute('data-date'))!;
+    assert.equal(await startDate.inputValue(), br(today));
+    const shift = (iso: string, days: number) => {
+      const date = new Date(`${iso}T12:00:00Z`);
+      date.setUTCDate(date.getUTCDate() + days);
+      return date.toISOString().slice(0, 10);
+    };
+    // Digitando: a máscara completa as barras e datas fora do limite são recusadas
+    const yesterday = shift(today, -1);
+    await startDate.fill('');
+    await startDate.pressSequentially(br(yesterday).replaceAll('/', ''));
+    assert.equal(await startDate.inputValue(), br(yesterday));
+    assert.equal(await startDate.getAttribute('data-date'), yesterday);
+    await startDate.fill(br(shift(today, 1)));
+    await firstDueDate.focus();
+    await page.getByText(`Escolha uma data até ${br(today)}.`).waitFor();
+    await startDate.fill('31/02/2026');
+    await firstDueDate.focus();
+    await page.getByText('Data inválida. Use dia/mês/ano.').waitFor();
+    await startDate.fill(br(yesterday));
+    // No calendário
+    const due = (await firstDueDate.getAttribute('data-date'))!;
+    await firstDueDate.click();
+    const calendar = page.getByRole('group', { name: 'Calendário' });
+    const box = (await calendar.boundingBox())!;
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= device.width && box.y + box.height <= device.height, `${device.name}: calendário fora da tela ${JSON.stringify(box)}`);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `calendario-${device.width}.png`) });
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction((day) => document.activeElement?.getAttribute('data-day') === day, due);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    assert.equal(await firstDueDate.getAttribute('data-date'), shift(due, 1));
+    await calendar.waitFor({ state: 'hidden' });
+    await page.keyboard.press('ArrowDown');
+    await calendar.waitFor();
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'hidden' });
+    assert.ok(await page.locator('dialog[open]').isVisible(), 'Esc fecha só o calendário');
+
     await open(page, '/app/estoque/novo');
-    const selectHeight = await control('Tipo').evaluate((element) => element.getBoundingClientRect().height);
-    assert.ok(Math.abs(selectHeight - 48) <= 1, `${device.name} Categoria: ${selectHeight}px`);
+    // Só existe o tipo Relógio: ele já vem escolhido e os campos dele aparecem
+    assert.equal(await chosen(page, 'Tipo'), 'relogio');
+    const select = byLabel(page, 'Tipo');
+    const selectHeight = await select.evaluate((element) => element.getBoundingClientRect().height);
+    assert.ok(Math.abs(selectHeight - 48 * scale) <= 1, `${device.name} Tipo: ${selectHeight}px`);
+    await choose(page, 'Tipo', 'Escolha (opcional)');
+    assert.equal(await page.getByLabel('Mecanismo', { exact: true }).count(), 0);
+    await choose(page, 'Tipo', 'Relógio');
+    await page.getByLabel('Mecanismo', { exact: true }).waitFor();
     await ctx.close();
   });
 }
@@ -236,7 +281,8 @@ for (const device of DEVICES) {
         const side = document.querySelector('aside')!.getBoundingClientRect();
         const area = document.querySelector('main')!.getBoundingClientRect();
         const sheet = document.querySelector('dialog[open]');
-        const sidebar = mobile ? !side.width : side.left === 0 && side.width >= 72 && area.left >= side.right && area.width >= innerWidth - 260;
+        const sidebar = mobile ? !side.width : side.left === 0 && side.width >= 57 && area.left >= side.right && area.width >= innerWidth - 260;
+        const native = document.querySelectorAll('select, datalist, input[type=date], main [title], dialog [title]').length;
         const small: string[] = [];
         const header = sheet?.querySelector("header") ?? document.querySelector('header.safe-top');
         const headerControls = [...(header?.querySelectorAll('a, button') || [])].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
@@ -256,7 +302,7 @@ for (const device of DEVICES) {
           }
         }
         return {
-          overflow: Math.max(overflow, sheet ? sheet.scrollWidth - sheet.clientWidth : 0), sidebar, small, h1: (sheet ?? document).querySelector('h1')?.textContent ?? '',
+          overflow: Math.max(overflow, sheet ? sheet.scrollWidth - sheet.clientWidth : 0), sidebar, small, native, h1: (sheet ?? document).querySelector('h1')?.textContent ?? '',
           headerSafe: !mobile || headerControls.every((rect) => rect.top >= safeTop - 1),
           headerTargets: !mobile || headerControls.every((rect) => rect.width >= 44 && rect.height >= 44),
           brandFits: !mobile || !brand || !badge || brand.right <= badge.left + 1,
@@ -268,6 +314,7 @@ for (const device of DEVICES) {
       if (check.overflow > 1) problems.push(`${route}: rolagem horizontal de ${check.overflow}px`);
       if (!check.sidebar) problems.push(`${route}: posição ou visibilidade da barra lateral incorreta`);
       if (check.small.length > 0) problems.push(`${route}: alvos pequenos ${check.small.slice(0, 4).join(', ')}`);
+      if (check.native) problems.push(`${route}: ${check.native} controles nativos do navegador`);
       if (!check.h1) problems.push(`${route}: sem título (h1)`);
       if (!check.headerSafe) problems.push(`${route}: controle do header sob a status bar`);
       if (!check.headerTargets) problems.push(`${route}: controle do header menor que 44px`);
@@ -345,7 +392,7 @@ test('Menu em 1023 px e preferência em 1024 px', async () => {
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   await menu.click();
   const drawer = page.getByRole('dialog', { name: 'Menu' });
-  await drawer.getByRole('link', { name: 'Pendências' }).waitFor();
+  await drawer.getByRole('link', { name: 'Início', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
   await menu.click();
@@ -394,7 +441,8 @@ for (const width of [1440, 390]) {
     await page.waitForFunction(() => document.activeElement?.textContent === 'Seiko Presage');
     await page.goForward();
     await sheet.waitFor();
-    const photo = sheet.getByRole('img', { name: 'Foto da mercadoria' });
+    await sheet.getByRole('button', { name: 'Imagens' }).click();
+    const photo = sheet.getByRole('img', { name: 'Imagem 1 da mercadoria' });
     await photo.evaluate((img) => (img as HTMLImageElement).decode());
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'mercadoria-' + width + '.png') });
     await sheet.getByRole('button', { name: 'Custos' }).click();
@@ -403,25 +451,46 @@ for (const width of [1440, 390]) {
     const price = sheet.getByLabel('Preço de venda sugerido');
     const amount = width === 1440 ? '2650' : '2750';
     await price.fill(amount);
-    page.once('dialog', (d) => d.dismiss());
+    // Fechar perde tudo, sem perguntar
     await sheet.getByRole('button', { name: 'Cancelar' }).click();
-    assert.equal(await price.inputValue(), amount);
+    await sheet.waitFor({ state: 'hidden' });
+    await link.click();
+    await sheet.getByRole('button', { name: 'Dados' }).click();
+    assert.notEqual(await price.inputValue(), amount);
+    await price.fill(amount);
     await page.keyboard.press('Tab');
     assert.ok(await sheet.evaluate((el) => el.contains(document.activeElement)));
     assert.equal(await price.inputValue(), amount);
     if (width === 390) {
       await page.setViewportSize({ width, height: 480 });
-      await sheet.getByLabel('Observações').fill('Revisado');
+      await sheet.getByLabel('Descrição').fill('Revisado');
       await page.waitForFunction(() => document.querySelector('dialog[open] footer')!.getBoundingClientRect().bottom <= innerHeight + 1);
       await page.setViewportSize({ width, height: 844 });
     }
     await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+    // Continua aberta, recarregada com o que ficou gravado
+    const toast = page.locator('[data-sonner-toast][data-type=success]').filter({ hasText: 'Mercadoria salva.' });
+    await sheet.locator(toast).waitFor();
+    await page.waitForTimeout(500); // fim da animação de entrada
+    assert.match(await toast.evaluate((el) => getComputedStyle(el).fontFamily), /Geist/, 'mesma fonte do sistema');
+    const box = (await toast.boundingBox())!;
+    assert.ok(box.x >= 0 && box.x + box.width <= width, 'aviso cabe na tela');
+    if (width === 1440) assert.ok(box.x + box.width > width - 40 && box.y + box.height > 900 - 40, 'aviso no canto inferior direito da tela');
+    else assert.ok(box.y + box.height <= (await sheet.getByRole('button', { name: 'Salvar alterações' }).boundingBox())!.y, 'no celular, acima do rodapé');
+    await sheet.getByRole('button', { name: 'Salvar alterações' }).click({ trial: true, timeout: 2000 }); // o aviso não bloqueia o botão
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `aviso-${width}.png`) });
+    await page.waitForFunction((value) => [...document.querySelectorAll('dialog input')].some((el) => (el as HTMLInputElement).value === value), width === 1440 ? '2.650' : '2.750');
+    assert.ok(await sheet.getByRole('button', { name: 'Salvar alterações' }).isEnabled());
+    await sheet.getByRole('button', { name: 'Fechar ficha' }).click();
     await sheet.waitFor({ state: 'hidden' });
+    assert.deepEqual(await toast.boundingBox(), box, 'fechar a ficha não tira nem move o aviso');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `aviso-lista-${width}.png`) });
+    await toast.waitFor({ state: 'detached', timeout: 8000 });
     await page.getByText(width === 1440 ? 'R$ 2.650' : 'R$ 2.750', { exact: true }).waitFor();
     assert.equal(await search.inputValue(), 'Seiko');
     assert.equal(await page.getByRole('tab', { name: 'Todos' }).getAttribute('aria-selected'), 'true');
     assert.ok(Math.abs(y - await page.evaluate(() => scrollY)) < 4);
-    await page.getByRole('link', { name: 'Seiko Prospex' }).click();
+    await page.getByRole('link', { name: 'Seiko Prospex' }).dblclick();
     await page.getByRole('dialog', { name: /Prospex/ }).waitFor();
     await page.reload();
     await page.getByRole('dialog', { name: /Prospex/ }).waitFor();
@@ -432,7 +501,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('reservar preserva o rascunho e a busca recebe o foco quando a mercadoria sai do filtro', async () => {
+test('status é um campo do cadastro, e a busca recebe o foco quando a mercadoria sai do filtro', async () => {
   const ctx = await authedContext(1280);
   const page = await ctx.newPage();
   await open(page, '/app/estoque');
@@ -443,11 +512,17 @@ test('reservar preserva o rascunho e a busca recebe o foco quando a mercadoria s
   const sheet = page.getByRole('dialog');
   const price = sheet.getByLabel('Preço de venda sugerido');
   await price.fill('3300');
-  await sheet.getByRole('radio', { name: 'Reservado' }).click();
+  // Tipo e status abrem o cadastro, antes do título
+  const top = (label: string) => byLabel(sheet, label).evaluate((el) => el.getBoundingClientRect().top);
+  assert.ok(await top('Tipo') === await top('Status') && await top('Status') < await top('Título') && await top('Título') < await top('Descrição'));
+  await choose(sheet, 'Status', 'Reservado');
+  assert.equal((await user.client.from('items').select('status').eq('id', ids.Prospex).single()).data!.status, 'disponivel', 'só vale depois de salvar');
+  await sheet.getByLabel('Descrição').fill('Caixa e manual');
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
   await sheet.locator('header').getByText('Reservado', { exact: true }).waitFor();
-  assert.equal(await price.inputValue(), '3300');
+  const { data: reserved } = await user.client.from('items').select('name, description, status, target_sale_price').eq('id', ids.Prospex).single();
+  assert.deepEqual(reserved, { name: 'Seiko Prospex', description: 'Caixa e manual', status: 'reservado', target_sale_price: 3300 });
   assert.equal(await sheet.getByRole('link', { name: 'Vender' }).count(), 0);
-  page.once('dialog', (d) => d.accept());
   await page.keyboard.press('Escape');
   await sheet.waitFor({ state: 'hidden' });
   await link.waitFor({ state: 'hidden' });
@@ -456,9 +531,11 @@ test('reservar preserva o rascunho e a busca recebe o foco quando a mercadoria s
   await page.getByRole('tab', { name: 'Reservados' }).click();
   await link.click();
   await price.waitFor();
-  assert.notEqual(await price.inputValue(), '3300');
-  await sheet.getByRole('radio', { name: 'Disponível' }).click();
-  await sheet.getByRole('link', { name: 'Vender' }).waitFor();
+  assert.equal(await chosen(sheet, 'Status'), 'reservado');
+  await choose(sheet, 'Status', 'Disponível');
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+  await sheet.locator('header').getByText('Disponível', { exact: true }).waitFor();
+  assert.equal(await sheet.getByRole('link', { name: 'Vender' }).count(), 0, 'vender só pela lista ou por Nova venda');
   await ctx.close();
 });
 
@@ -467,22 +544,314 @@ test('Mercadoria nova: validação, erro do servidor, envio duplo e vendido some
   const page = await ctx.newPage();
   await open(page, '/app/estoque/novo');
   const sheet = page.getByRole('dialog');
-  await sheet.getByLabel('Nome / descrição').fill('Orient Azul');
+  await sheet.getByLabel('Título').fill('Orient Azul');
+  assert.equal(await chosen(sheet, 'Status'), 'disponivel');
+  await choose(sheet, 'Status', 'Reservado');
   const save = sheet.getByRole('button', { name: 'Salvar mercadoria' });
   await save.click();
-  assert.ok(await sheet.getByLabel('Valor de compra').evaluate((input) => input.matches(':invalid')));
+  await sheet.getByText('Informe o valor.').waitFor();
+  assert.ok(await sheet.getByLabel('Valor de compra').evaluate((input) => input === document.activeElement));
   await sheet.getByLabel('Valor de compra').fill('800');
-  await sheet.getByLabel('IMEI').fill('123');
-  await save.click();
-  await sheet.getByRole('alert').getByText(/IMEI/).or(sheet.getByText(/IMEI deve/)).first().waitFor();
-  assert.equal(await sheet.getByLabel('Nome / descrição').inputValue(), 'Orient Azul');
-  await sheet.getByLabel('IMEI').clear();
+  // O servidor recusa um valor fora da lista e a tela não perde o que foi digitado
+  await user.client.from('item_types').select('fields').eq('code', 'relogio').single().then(async ({ data }) => {
+    const fields = data!.fields as Array<{ key: string; options?: string[] }>;
+    await choose(sheet, 'Mecanismo', 'Quartzo');
+    const without = fields.map((f) => (f.key === 'mecanismo' ? { ...f, options: ['Automático'] } : f));
+    assert.ifError((await user.client.from('item_types').update({ fields: without }).eq('code', 'relogio')).error);
+    await save.click();
+    await sheet.getByText('Mecanismo: escolha uma opção da lista.').waitFor();
+    assert.ifError((await user.client.from('item_types').update({ fields }).eq('code', 'relogio')).error);
+  });
+  assert.equal(await sheet.getByLabel('Título').inputValue(), 'Orient Azul');
   await save.dblclick();
+  await page.waitForURL((url) => /^\/app\/estoque\/[0-9a-f-]{36}$/.test(url.searchParams.get('ficha') ?? ''), { timeout: 15000 });
+  await sheet.getByRole('heading', { name: 'Orient Azul' }).waitFor();
+  await sheet.getByRole('button', { name: 'Fechar ficha' }).click();
   await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('tab', { name: 'Reservados' }).click();
   await page.getByRole('link', { name: 'Orient Azul' }).waitFor();
-  assert.equal((await user.client.from('items').select('id').eq('name', 'Orient Azul')).data?.length, 1);
+  assert.equal((await user.client.from('items').select('id').eq('name', 'Orient Azul').eq('status', 'reservado')).data?.length, 1);
   await open(page, `/app/estoque/${ids.iphone}/editar`);
   assert.equal(await sheet.getByRole('button', { name: /Salvar alterações|Vender/ }).count(), 0);
+  await ctx.close();
+});
+
+test('Imagens e custos: mercadoria nova já nasce com eles; na ficha, cada mudança é gravada na hora', async () => {
+  const ctx = await authedContext(390);
+  const page = await ctx.newPage();
+  await open(page, '/app/estoque/novo');
+  const sheet = page.getByRole('dialog', { name: /Nova mercadoria|Relógio com imagens/ });
+  const tab = (name: string) => sheet.getByRole('button', { name, exact: true }).click();
+  const files = (n: number) => ['public/icon-192.png', 'public/icon-512.png'].slice(0, n).map((f) => path.resolve(f));
+  const tiles = sheet.getByRole('list', { name: 'Imagens da mercadoria' }).getByRole('img');
+  const cost = page.getByRole('dialog', { name: 'Adicionar custo' });
+  assert.equal(await sheet.getByText(/Margem prevista|Adicionar foto/).count(), 0, 'coluna da foto saiu dos dados');
+  await sheet.getByLabel('Título').fill('Relógio com imagens');
+  await tab('Imagens');
+  await sheet.locator('input[type=file]').setInputFiles([...files(2), path.resolve('package.json')]);
+  await tiles.nth(1).waitFor();
+  assert.equal(await tiles.count(), 2, 'arquivo que não é imagem é ignorado');
+  const second = await tiles.nth(1).getAttribute('src');
+  await sheet.getByRole('button', { name: 'Tornar principal' }).click();
+  assert.equal(await tiles.nth(0).getAttribute('src'), second);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'imagens-nova.png') });
+
+  await tab('Custos');
+  const addCost = sheet.getByRole('button', { name: 'Adicionar custo' });
+  await addCost.click();
+  await cost.waitFor();
+  await cost.getByRole('button', { name: 'Adicionar' }).click();
+  await cost.getByText('Escolha uma opção.').waitFor();
+  await choose(cost, 'Tipo de custo', 'Conserto');
+  await cost.getByRole('button', { name: 'Adicionar' }).click();
+  await cost.getByText('Informe o valor.').waitFor();
+  await cost.getByLabel('Valor').fill('80');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'custo-dialogo-390.png') });
+  // Tab não sai da janela; Esc fecha só ela e descarta
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Tab');
+  assert.ok(await cost.evaluate((el) => el.contains(document.activeElement) || document.activeElement === document.body));
+  await page.keyboard.press('Escape');
+  await cost.waitFor({ state: 'hidden' });
+  assert.ok(await sheet.isVisible(), 'a ficha continua aberta');
+  await page.waitForFunction(() => document.activeElement?.textContent?.includes('Adicionar custo'));
+  await addCost.click();
+  assert.equal(await cost.getByLabel('Valor').inputValue(), '');
+  await choose(cost, 'Tipo de custo', 'Frete');
+  await cost.getByLabel('Valor').fill('80');
+  await page.keyboard.press('Enter');
+  await cost.waitFor({ state: 'hidden' });
+  await sheet.getByRole('button', { name: /Remover custo .* de R\$ 80/ }).waitFor();
+
+  // Falta o valor de compra: a tela volta sozinha para Dados
+  await sheet.getByRole('button', { name: 'Salvar mercadoria' }).click();
+  await sheet.getByText('Informe o valor.').waitFor();
+  await sheet.getByLabel('Valor de compra').fill('900');
+  await tab('Custos');
+  await sheet.getByText(/Preencha a compra e o preço de venda/).waitFor();
+  await tab('Dados');
+  await sheet.getByLabel('Preço de venda sugerido').fill('800');
+  await tab('Custos');
+  await sheet.getByText('-R$ 180 (-22,5%)').waitFor();
+  await tab('Dados');
+  await sheet.getByLabel('Preço de venda sugerido').fill('2000');
+  await tab('Custos');
+  await sheet.getByText('R$ 1.020 (51%)').waitFor();
+  await sheet.getByRole('button', { name: 'Salvar mercadoria' }).click();
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).waitFor({ timeout: 15000 });
+  const read = async () => (await user.client.from('items').select('id, photo_url, extra_photos, description, item_costs(amount)').eq('name', 'Relógio com imagens').single()).data!;
+  let row = await read();
+  assert.deepEqual([!!row.photo_url, row.extra_photos.length, row.item_costs], [true, 1, [{ amount: 80 }]]);
+
+  // Na ficha: dados ainda não salvos continuam lá enquanto imagens e custos são gravados
+  await sheet.getByLabel('Descrição').fill('Rascunho');
+  await tab('Imagens');
+  await tiles.nth(1).evaluate((img) => (img as HTMLImageElement).decode());
+  await sheet.locator('input[type=file]').setInputFiles(files(1));
+  await tiles.nth(2).waitFor();
+  const removed = row.photo_url as string;
+  await sheet.getByRole('button', { name: 'Remover imagem 1' }).click();
+  await tiles.nth(2).waitFor({ state: 'hidden' });
+  row = await read();
+  assert.ok(![row.photo_url, ...row.extra_photos].includes(removed));
+  assert.equal(row.extra_photos.length, 1);
+  const stored = (await user.client.storage.from('item-photos').list('loja', { limit: 1000 })).data!.map((f) => `loja/${f.name}`);
+  assert.ok(!stored.includes(removed) && stored.includes(row.photo_url), 'imagem removida sai do armazenamento');
+  await sheet.getByRole('button', { name: 'Ver imagem 1', exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: 'Imagem 1 de 2' });
+  await viewer.getByRole('img', { name: 'Imagem ampliada' }).waitFor();
+  await page.keyboard.press('Escape');
+  await viewer.waitFor({ state: 'hidden' });
+
+  await tab('Custos');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await addCost.click();
+  await choose(cost, 'Tipo de custo', 'Conserto');
+  await cost.getByLabel('Descrição').fill('Vidro novo');
+  await cost.getByLabel('Valor').fill('120,50');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'custo-dialogo-1440.png') });
+  await cost.getByRole('button', { name: 'Adicionar' }).click();
+  await cost.waitFor({ state: 'hidden' });
+  await sheet.getByText('R$ 1.100,50').filter({ visible: true }).waitFor();
+  await sheet.getByText('R$ 899,50 (45%)').waitFor(); // 2.000 − 1.100,50
+  const colors = await Promise.all(['R$ 900', 'R$ 120,50', 'R$ 1.100,50', 'R$ 2.000', 'R$ 899,50 (45%)'].map((t) => sheet.getByText(t, { exact: true }).filter({ visible: true }).first().evaluate((el) => getComputedStyle(el).color)));
+  assert.equal(new Set([...colors, 'rgb(255, 255, 255)']).size, 6, `compra, custo, total, venda e margem têm cores próprias: ${colors}`);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'custos-1440.png') });
+  await tab('Imagens');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'imagens-1440.png') });
+  await tab('Dados');
+  assert.equal(await sheet.getByLabel('Descrição').inputValue(), 'Rascunho');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'dados-1440.png') });
+  const wide = await sheet.evaluate((el) => el.querySelector('.sheet-body')!.scrollWidth - el.querySelector('.sheet-body')!.clientWidth);
+  assert.ok(wide <= 0, `sobra lateral de ${wide}px`);
+  await user.client.storage.from('item-photos').remove([row.photo_url, ...row.extra_photos]);
+  await ctx.close();
+});
+
+test('Tipos dinâmicos: Relógio completo é cadastrado, reaberto, editado e achado na busca', async () => {
+  const ctx = await authedContext(1440);
+  const page = await ctx.newPage();
+  await open(page, '/app/estoque/novo');
+  const sheet = page.getByRole('dialog');
+  const field = (label: string) => byLabel(sheet, label);
+  await field('Título').fill('Relógio completo');
+  await field('Marca').fill('Seiko');
+  await field('Modelo').fill('SKX007');
+  await choose(sheet, 'Complicação', 'Day-date');
+  await field('Ano de fabricação').pressSequentially('20a19,55');
+  assert.equal(await field('Ano de fabricação').inputValue(), '2019', 'só entra o que cabe: 4 dígitos, sem casas decimais');
+  await choose(sheet, 'Mecanismo', 'Automático + Corda');
+  await field('Modelo do mecanismo').fill('7S26');
+  await field('Cor do fundo').click();
+  await sheet.getByLabel('Buscar opção').fill('azul-m');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'relogio-cores.png') });
+  await sheet.getByRole('option', { name: 'Azul-marinho', exact: true }).click();
+  const bezel = sheet.getByRole('radiogroup', { name: 'Bezel' });
+  await bezel.getByRole('radio', { name: 'Sim' }).click();
+  await choose(sheet, 'Cor do bezel', 'Preto');
+  await field('Tipo de pulseira').fill('Borracha');
+  await choose(sheet, 'Cor da pulseira', 'Preto');
+  await field('Vidro').fill('Hardlex');
+  await field('Resistência à água (atm)').click();
+  await sheet.getByRole('option', { name: '20', exact: true }).click();
+  await field('Valor de compra').fill('900');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'relogio-form.png') });
+  await sheet.getByRole('button', { name: 'Salvar mercadoria' }).click();
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).waitFor({ timeout: 15000 });
+  const read = async () => (await user.client.from('items').select('brand, model, attributes').eq('name', 'Relógio completo').single()).data!;
+  assert.deepEqual(await read(), {
+    brand: 'Seiko', model: 'SKX007',
+    attributes: { complicacao: 'Day-date', ano_de_fabricacao: 2019, mecanismo: 'Automático + Corda', modelo_do_mecanismo: '7S26', cor_do_fundo: 'Azul-marinho', bezel: true, cor_do_bezel: 'Preto', tipo_de_pulseira: 'Borracha', cor_da_pulseira: 'Preto', vidro: 'Hardlex', resistencia_a_agua: 20 },
+  });
+  assert.equal(await chosen(sheet, 'Cor do fundo'), 'Azul-marinho');
+  assert.equal(await field('Resistência à água (atm)').inputValue(), '20');
+  await bezel.getByRole('radio', { name: 'Sim' }).click();
+  await field('Resistência à água (atm)').fill('25');
+  await field('Vidro').clear();
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+  // O aviso da gravação anterior ainda pode estar na tela: quem confirma é o banco
+  let { attributes } = await read();
+  for (let i = 0; i < 40 && attributes.resistencia_a_agua !== 25; i++) {
+    await page.waitForTimeout(100);
+    ({ attributes } = await read());
+  }
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).waitFor();
+  assert.deepEqual([attributes.bezel, attributes.vidro, attributes.resistencia_a_agua, attributes.ano_de_fabricacao], [undefined, undefined, 25, 2019], 'vazio apaga, fora da sugestão é aceito, o resto fica');
+  await sheet.getByRole('button', { name: 'Fechar ficha' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.locator('#buscar-estoque').fill('azul-marinho 2019');
+  await page.getByRole('link', { name: 'Relógio completo' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Seiko Presage' }).count(), 0);
+  // Vendida: a ficha mostra os campos para leitura
+  assert.ifError((await user.client.from('items').update({ status: 'vendido' }).eq('name', 'Relógio completo')).error);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Vendidos' }).click();
+  await page.getByRole('link', { name: 'Relógio completo' }).dblclick();
+  await sheet.getByText('25 atm').waitFor();
+  await sheet.getByText('Azul-marinho').waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'relogio-vendido.png') });
+  await ctx.close();
+});
+
+test('Tipos dinâmicos: monta um tipo com todos os campos, reordena, e a mercadoria usa', async () => {
+  const ctx = await authedContext(390);
+  const page = await ctx.newPage();
+  await open(page, '/app/configuracoes/tipos');
+  await page.getByRole('link', { name: 'Editar Relógio' }).click();
+  const tipo = page.getByRole('dialog');
+  await tipo.getByRole('button', { name: /5\. Mecanismo/ }).click();
+  await tipo.getByText('Automático + Corda', { exact: true }).waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'tipo-relogio.png') });
+  await tipo.getByRole('button', { name: 'Fechar ficha' }).click();
+  await tipo.waitFor({ state: 'hidden' });
+
+  await page.getByRole('link', { name: 'Novo tipo' }).click();
+  await tipo.getByLabel('Nome do tipo').fill('Caneta teste');
+  const save = tipo.getByRole('button', { name: 'Cadastrar tipo' });
+  const add = async (name: string, kind?: string) => {
+    await tipo.getByRole('button', { name: 'Adicionar campo' }).click();
+    await tipo.getByLabel('Nome do campo').fill(name);
+    if (kind) await choose(tipo, 'Tipo do campo', kind);
+  };
+  await add('Ponta', 'Lista de opções');
+  await tipo.getByRole('button', { name: /1\. Ponta/ }).click();
+  await save.click();
+  await tipo.getByText('Campo 1: adicione pelo menos uma opção.').waitFor();
+  await tipo.getByLabel('Nova opção').fill('Fina; Média;fina');
+  assert.equal(await tipo.getByRole('alert').count(), 0, 'o aviso some ao corrigir');
+  await page.keyboard.press('Enter');
+  // A última opção digitada vale mesmo sem apertar Adicionar
+  await tipo.getByLabel('Nova opção').fill('Grossa');
+  await add('Peso', 'Número');
+  await choose(tipo, 'Casas decimais', '2');
+  await choose(tipo, 'Máximo de dígitos', '4');
+  await tipo.getByText('Maior número: 99,99').waitFor();
+  await add('Comprimento', 'Medida');
+  await tipo.getByLabel('Unidade').pressSequentially('mm');
+  await page.keyboard.press('Escape');
+  await tipo.getByLabel('Novo valor sugerido').fill('140');
+  await tipo.getByRole('button', { name: 'Adicionar', exact: true }).click();
+  await add('Tinta', 'Cor');
+  await add('Marca');
+  await add('Sobra');
+  await tipo.getByRole('button', { name: 'Remover campo' }).click();
+  await tipo.getByRole('button', { name: /5\. Marca/ }).click();
+  for (let i = 0; i < 4; i++) await tipo.getByRole('button', { name: 'Subir' }).click();
+  assert.ok(await tipo.getByRole('button', { name: 'Subir' }).isDisabled());
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'tipo-novo.png') });
+  const wide = await tipo.evaluate((dialog) => [...dialog.querySelectorAll('.sheet-body, .sheet-body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length);
+  assert.equal(wide, 0, 'nada passa da largura da tela');
+  await tipo.getByLabel('Novo tipo de custo').fill('Troca de pena; Sobra ;troca de PENA');
+  await tipo.getByRole('button', { name: 'Adicionar tipo de custo' }).click();
+  await tipo.getByRole('button', { name: 'Remover Sobra' }).click();
+  await tipo.getByLabel('Novo tipo de custo').fill('Gravação');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'tipo-custos-390.png') });
+  await save.click();
+  await tipo.getByRole('heading', { name: 'Editar tipo' }).waitFor();
+  const stored = (await user.client.from('item_types').select('code, fields, cost_types').eq('name', 'Caneta teste').single()).data!;
+  assert.deepEqual(stored.fields, [
+    { key: 'marca', label: 'Marca', kind: 'texto' },
+    { key: 'ponta', label: 'Ponta', kind: 'lista', options: ['Fina', 'Média', 'Grossa'] },
+    { key: 'peso', label: 'Peso', kind: 'numero', decimals: 2, digits: 4 },
+    { key: 'comprimento', label: 'Comprimento', kind: 'medida', decimals: 0, digits: 4, unit: 'mm', options: ['140'] },
+    { key: 'tinta', label: 'Tinta', kind: 'cor' },
+  ]);
+  assert.deepEqual(stored.cost_types, ['Troca de pena', 'Gravação'], 'o último digitado vale mesmo sem Adicionar');
+  if (SHOTS) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, `/app/configuracoes/tipos/${stored.code}`);
+    await tipo.getByLabel('Novo tipo de custo').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(SHOTS, 'tipo-custos-1440.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+
+  await open(page, '/app/estoque/novo');
+  const sheet = page.getByRole('dialog');
+  assert.equal(await chosen(sheet, 'Tipo'), '', 'com dois tipos, a pessoa escolhe');
+  await sheet.getByLabel('Título').fill('Caneta tinteiro');
+  await sheet.getByLabel('Marca', { exact: true }).fill('Lamy');
+  await choose(sheet, 'Tipo', 'Caneta teste');
+  assert.equal(await sheet.getByLabel('Marca', { exact: true }).inputValue(), 'Lamy', 'trocar o tipo mantém o campo em comum');
+  assert.equal(await sheet.getByLabel('Mecanismo', { exact: true }).count(), 0);
+  await sheet.getByLabel('Peso', { exact: true }).pressSequentially('17.256');
+  assert.equal(await sheet.getByLabel('Peso', { exact: true }).inputValue(), '17,25');
+  await choose(sheet, 'Ponta', 'Grossa');
+  await sheet.getByLabel('Valor de compra').fill('100');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'caneta-form.png') });
+  // O custo oferece só os tipos de custo da Caneta
+  await sheet.getByRole('button', { name: 'Custos', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Adicionar custo' }).click();
+  const cost = page.getByRole('dialog', { name: 'Adicionar custo' });
+  await cost.getByLabel('Tipo de custo').click();
+  assert.deepEqual(await page.getByRole('option').allInnerTexts(), ['Troca de pena', 'Gravação']);
+  await page.getByRole('option', { name: 'Gravação' }).click();
+  await cost.getByLabel('Valor').fill('15');
+  await cost.getByRole('button', { name: 'Adicionar', exact: true }).click();
+  await cost.waitFor({ state: 'hidden' });
+  await sheet.getByRole('button', { name: 'Salvar mercadoria' }).click();
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).waitFor({ timeout: 15000 });
+  const item = (await user.client.from('items').select('brand, category, attributes, item_costs(category, amount)').eq('name', 'Caneta tinteiro').single()).data!;
+  assert.deepEqual(item, { brand: 'Lamy', category: stored.code, attributes: { peso: 17.25, ponta: 'Grossa' }, item_costs: [{ category: 'Gravação', amount: 15 }] });
+  assert.ifError((await user.client.from('item_types').update({ is_active: false }).eq('code', stored.code)).error);
   await ctx.close();
 });
 
@@ -490,6 +859,7 @@ test('clicando: Nova venda → Carlos → Samsung → 1500 → 500 no Pix + 2×5
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
   await open(page, `/app/clientes/${ids.carlos}`);
+  await page.getByRole('button', { name: 'Histórico' }).click();
   await page.getByRole('dialog').getByRole('link', { name: 'Nova venda' }).click();
   await page.getByRole('button', { name: /Samsung A54/ }).click();
   await page.getByLabel(/Por quanto vendeu/).fill('1500');
@@ -525,13 +895,9 @@ test('clicando: Receber → Carlos com 2 dívidas → escolhe empréstimo → 50
   await ctx.close();
 });
 
-test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; custo pendente é informado', async () => {
+test('avulsos na tela: cliente avulso vinculado ao Carlos some; custo pendente é informado', async () => {
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
-  await open(page, '/app');
-  assert.ok(await page.getByRole('link', { name: /1 cliente avulso/ }).isVisible(), 'aviso de cliente avulso na Home');
-  assert.ok(await page.getByRole('link', { name: /1 venda sem custo/ }).isVisible(), 'aviso de venda sem custo na Home');
-
   await open(page, `/app/clientes/${ids.avulso}`);
   await page.getByRole('button', { name: 'Vincular a um cliente' }).click();
   await page.getByRole('button', { name: /Carlos Alberto/ }).click();
@@ -541,11 +907,199 @@ test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; cust
   await page.getByText('Venda — Caixa de som').waitFor({ timeout: 15000 });
 
   await open(page, '/app/estoque?filtro=revisar');
-  await page.getByRole('link', { name: /Caixa de som/ }).first().click();
+  await page.getByRole('link', { name: /Caixa de som/ }).first().dblclick();
   await page.getByLabel('Valor de compra').fill('180');
   await page.getByRole('button', { name: 'Salvar custo' }).click();
   await page.getByText('Custo salvo. Lucro da venda: R$ 120.').waitFor({ timeout: 15000 });
   await ctx.close();
+});
+
+test('Cliente: CNPJ e CEP preenchem a ficha; salva completo; leitura mostra tudo; CPF repetido é avisado', async () => {
+  const ctx = await authedContext(1440);
+  const page = await ctx.newPage();
+  // Respostas fixas: o teste não depende dos serviços públicos
+  const replies: Record<string, unknown> = {
+    'cidades/PB': [{ code: '2504009', name: 'Campina Grande' }, { code: '2507507', name: 'João Pessoa' }],
+    'cnpj/11222333000181': {
+      name: 'RELOJOARIA CENTRAL LTDA', trade_name: 'Relojoaria Central', email: 'contato@central.com', phone: '(83) 3333-4444', postal_code: '58400-000', street: 'Rua do Sol', street_number: '12',
+      complement: '', district: 'Centro', city: 'Campina Grande', state: 'PB', city_code: '2504009', state_registration: '161234567', situation: 'ATIVA',
+    },
+    'cep/58000000': { postal_code: '58000-000', street: 'Avenida Epitácio Pessoa', district: 'Tambaú', city: 'João Pessoa', state: 'PB', city_code: '2507507' },
+  };
+  await page.route('**/api/consulta/**', (route) => {
+    const key = new URL(route.request().url()).pathname.replace('/api/consulta/', '');
+    return key in replies ? route.fulfill({ json: replies[key] }) : route.fulfill({ status: 404, json: { error: 'CEP não encontrado.' } });
+  });
+
+  await open(page, '/app/clientes/novo');
+  const sheet = page.getByRole('dialog');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cliente-novo-pf.png') });
+  const save = sheet.getByRole('button', { name: 'Salvar cliente' });
+  await save.click();
+  assert.ok(await sheet.getByLabel('CPF').evaluate((el) => el === document.activeElement), 'CPF obrigatório no cadastro completo');
+  assert.equal(await sheet.getByText('Preencha este campo.').count(), 2, 'CPF e nome avisam no próprio campo');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cliente-avisos.png') });
+  await sheet.getByLabel('CPF').pressSequentially('12345678900');
+  assert.equal(await sheet.getByLabel('CPF').inputValue(), '123.456.789-00');
+  await page.keyboard.press('Tab');
+  await sheet.getByText('CPF inválido. Confira os números.').waitFor();
+
+  await choose(sheet, 'Tipo de pessoa', 'Pessoa Jurídica');
+  await sheet.getByLabel('CNPJ', { exact: false }).first().pressSequentially('11222333000181');
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[name=name]')?.value === 'RELOJOARIA CENTRAL LTDA');
+  assert.equal(await chosen(sheet, 'Cidade'), 'Campina Grande');
+  assert.equal(await sheet.getByLabel('Telefone (principal)', { exact: true }).inputValue(), '(83) 3333-4444');
+  assert.equal(await sheet.getByLabel('Inscrição estadual', { exact: true }).inputValue(), '161234567');
+
+  const cep = sheet.getByRole('textbox', { name: 'CEP' });
+  await cep.fill('99999-999');
+  await sheet.getByText('CEP não encontrado.').waitFor();
+  await cep.fill('58000-000');
+  await sheet.getByText('Endereço preenchido.').waitFor();
+  assert.equal(await sheet.getByLabel('Endereço completo').inputValue(), 'Avenida Epitácio Pessoa');
+  assert.equal(await chosen(sheet, 'Cidade'), 'João Pessoa');
+  assert.equal(await sheet.getByLabel('Código do município').inputValue(), '2507507');
+  await choose(sheet, 'Cidade', 'Campina Grande');
+  assert.equal(await sheet.getByLabel('Código do município').inputValue(), '2504009');
+  await choose(sheet, 'Cidade', 'João Pessoa');
+  await sheet.getByRole('button', { name: 'Telefone', exact: true }).click();
+  await sheet.getByLabel('Código do país: Telefone 2').click();
+  const listHeight = await sheet.locator('[popover]').evaluate((el) => el.getBoundingClientRect().height);
+  assert.ok(listHeight <= 257, `lista longa rola em vez de tomar a tela: ${listHeight}px`);
+  await page.keyboard.type('portug');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'lista-paises.png') });
+  await page.keyboard.press('Enter');
+  assert.equal(await chosen(sheet, 'Código do país: Telefone 2'), 'PT');
+  await sheet.getByRole('textbox', { name: 'Telefone 2' }).fill('912 345 678');
+  await sheet.getByLabel('Quem atende').fill('Recepção');
+  await sheet.locator('input[type=file]').setInputFiles('public/icon-192.png');
+  if (SHOTS) {
+    await sheet.locator('.sheet-body').evaluate((el) => el.scrollTo(0, 0));
+    await page.screenshot({ path: path.join(SHOTS, 'cliente-novo-pj.png') });
+    await sheet.locator('.sheet-body').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await page.screenshot({ path: path.join(SHOTS, 'cliente-novo-pj-fim.png') });
+  }
+  await save.dblclick();
+  // Salvou: a ficha passa a ser a do cliente novo
+  await page.waitForURL((url) => /^\/app\/clientes\/[0-9a-f-]{36}$/.test(url.searchParams.get('ficha') ?? ''), { timeout: 15000 });
+  await sheet.getByRole('heading', { name: 'RELOJOARIA CENTRAL LTDA' }).waitFor();
+  await sheet.getByText('Cliente salvo.').waitFor();
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cliente-recem-salvo.png') });
+  const { data: saved } = await user.client.from('customers').select('*').eq('document', '11.222.333/0001-81');
+  assert.equal(saved?.length, 1, 'toque duplo não duplica');
+  assert.equal(saved![0].address, 'Avenida Epitácio Pessoa, 12 - Tambaú, João Pessoa/PB - CEP 58000-000');
+  assert.deepStrictEqual(saved![0].extra_phones, [{ phone: '+351 912 345 678', contact: 'Recepção' }]);
+
+  await sheet.getByRole('img', { name: 'Foto do cliente' }).evaluate((img) => (img as HTMLImageElement).decode());
+  assert.equal(await sheet.getByRole('textbox', { name: 'Telefone 2' }).inputValue(), '912 345 678');
+  assert.equal(await sheet.getByRole('button', { name: 'Resumo' }).count(), 0);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cliente-leitura.png') });
+  assert.equal(await chosen(sheet, 'Cidade'), 'João Pessoa');
+  await choose(sheet, 'Status', 'Inativo');
+  await sheet.getByRole('button', { name: 'Remover foto' }).click();
+  await sheet.getByRole('textbox', { name: 'Nome fantasia' }).fill('  Central  ');
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+  // Continua aberta, recarregada com o que ficou gravado
+  await sheet.locator('header').getByText('Inativo', { exact: true }).waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('dialog input')].some((el) => (el as HTMLInputElement).value === 'Central'));
+  assert.equal(await sheet.getByRole('img', { name: 'Foto do cliente' }).count(), 0);
+  // Salvar de novo na mesma ficha funciona, e fechar descarta só o que veio depois
+  await sheet.getByLabel('Bairro').fill('Cabo Branco');
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+  await sheet.getByRole('button', { name: 'Salvando…' }).waitFor({ state: 'hidden' });
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).waitFor();
+  assert.equal(await sheet.getByLabel('Bairro').inputValue(), 'Cabo Branco');
+  await sheet.getByLabel('Bairro').fill('Descartado');
+  await sheet.getByRole('button', { name: 'Fechar ficha' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('tab', { name: /Inativos \(1\)/ }).click();
+  await page.getByRole('link', { name: 'RELOJOARIA CENTRAL LTDA' }).waitFor();
+  const { data: edited } = await user.client.from('customers').select('is_active, photo_path, trade_name, district').eq('id', saved![0].id).single();
+  assert.deepStrictEqual(edited, { is_active: false, photo_path: null, trade_name: 'Central', district: 'Cabo Branco' });
+  const { data: files } = await user.client.storage.from('item-photos').list('clientes');
+  assert.ok(!files?.some((f) => saved![0].photo_path.endsWith(f.name)), 'foto removida sai do armazenamento');
+
+  await open(page, '/app/clientes/novo');
+  await choose(sheet, 'Tipo de pessoa', 'Pessoa Jurídica');
+  await sheet.getByLabel('Razão social').fill('Outra');
+  await sheet.getByLabel('CNPJ', { exact: false }).first().fill('11.222.333/0001-81');
+  await choose(sheet, 'Estado', 'Paraíba');
+  await choose(sheet, 'Cidade', 'João Pessoa');
+  await save.click();
+  await sheet.getByText('Este CNPJ já está no cadastro de RELOJOARIA CENTRAL LTDA.').waitFor();
+  await ctx.close();
+
+  // Cadastro antigo, só com nome e telefone, continua editável no celular
+  const mobile = await authedContext(390);
+  const m = await mobile.newPage();
+  await open(m, `/app/clientes/${ids.carlos}/editar`);
+  const ficha = m.getByRole('dialog');
+  await ficha.getByLabel('Apelido').fill('Carlão');
+  if (SHOTS) await m.screenshot({ path: path.join(SHOTS, 'cliente-editar-390.png') });
+  await ficha.getByRole('button', { name: 'Salvar alterações' }).click();
+  await ficha.locator('header').getByText('Carlão').waitFor();
+  if (SHOTS) await m.screenshot({ path: path.join(SHOTS, 'cliente-salvo-390.png') });
+  await ficha.getByRole('button', { name: 'Fechar ficha' }).click();
+  await ficha.waitFor({ state: 'hidden' });
+  await m.getByText('Carlão').waitFor();
+  await mobile.close();
+});
+
+test('Ficha de tamanho fixo: carregando, nas abas e entre fichas; lista aberta não fecha a ficha; 80% só no computador', async () => {
+  for (const width of [1440, 390]) {
+    const ctx = await authedContext(width);
+    const page = await ctx.newPage();
+    await open(page, '/app/clientes');
+    const dialog = page.locator('dialog[open]');
+    const size = async () => {
+      const box = (await dialog.boundingBox())!;
+      return [box.x, box.y, box.width, box.height].map(Math.round);
+    };
+    // Segura a resposta da ficha para medir enquanto carrega
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/app/clientes*', async (route) => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    await page.getByRole('link', { name: 'Carlos Alberto' }).dblclick();
+    await dialog.getByText('Carregando…').first().waitFor();
+    const loading = await size();
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `carregando-${width}.png`) });
+    assert.deepStrictEqual([loading[1], loading[3]], [0, await page.evaluate(() => innerHeight)], 'altura inteira da tela');
+    release();
+    await dialog.getByRole('button', { name: 'Cadastro' }).waitFor();
+    assert.deepStrictEqual(await size(), loading, 'não muda ao terminar de carregar');
+    assert.equal(await dialog.getByRole('button', { name: 'Cadastro' }).getAttribute('aria-pressed'), 'true');
+    await dialog.getByRole('button', { name: 'Histórico' }).click();
+    assert.deepStrictEqual(await size(), loading, 'não muda entre as abas');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `cliente-historico-${width}.png`) });
+    await dialog.getByRole('link', { name: 'Emprestar' }).click();
+    await dialog.getByRole('heading', { name: 'Emprestar dinheiro' }).waitFor();
+    assert.deepStrictEqual(await size(), loading, 'não muda entre as fichas');
+    await dialog.getByRole('button', { name: 'Voltar à ficha anterior' }).click();
+
+    await dialog.getByLabel('Apelido').fill('Rascunho');
+    await dialog.getByLabel('Status').click();
+    const list = dialog.getByRole('listbox');
+    await list.waitFor();
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'hidden' });
+    assert.ok(await dialog.isVisible(), 'Esc fecha só a lista');
+    if (width === 1440) {
+      await dialog.getByLabel('Status').click();
+      await list.waitFor();
+      await page.mouse.click(5, 400);
+      await list.waitFor({ state: 'hidden' });
+      assert.equal(await dialog.getByLabel('Apelido').inputValue(), 'Rascunho', 'o primeiro clique fora fecha só a lista');
+      await page.mouse.click(5, 400);
+    } else await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('link', { name: 'Carlos Alberto' }).dblclick();
+    assert.notEqual(await dialog.getByLabel('Apelido').inputValue(), 'Rascunho', 'fechar descarta o rascunho');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), width === 1440 ? '12.8px' : '16px');
+    await ctx.close();
+  }
 });
 
 test('Compras: tipo cadastrado em Configurações → pedido com duas mercadorias → concluído → entrada no estoque com o custo certo → pedido travado', async () => {
@@ -556,23 +1110,42 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   await page.getByRole('link', { name: 'Novo tipo' }).click();
   await page.getByLabel('Nome do tipo').fill('Pulseira teste');
   await page.getByRole('button', { name: 'Cadastrar tipo' }).click();
+  const tipo = page.getByRole('dialog');
+  await tipo.getByRole('heading', { name: 'Editar tipo' }).waitFor();
+  assert.equal(await tipo.getByLabel('Nome do tipo').inputValue(), 'Pulseira teste');
+  await tipo.getByRole('button', { name: 'Adicionar campo' }).click();
+  await tipo.getByLabel('Nome do campo').fill('Largura');
+  await tipo.getByRole('button', { name: 'Salvar tipo' }).click();
+  await tipo.getByText('Tipo “Pulseira teste” salvo.').waitFor();
+  await tipo.getByRole('button', { name: 'Desativar Pulseira teste' }).click();
+  await tipo.getByRole('button', { name: 'Ativar Pulseira teste' }).click();
+  await tipo.getByRole('button', { name: 'Desativar Pulseira teste' }).waitFor();
+  await tipo.getByRole('button', { name: /1\. Largura/ }).waitFor();
+  await tipo.getByRole('button', { name: 'Fechar ficha' }).click();
+  await tipo.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'Pulseira teste' }).waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'tipos.png'), fullPage: true });
+  assert.ok((await createItem(user.client, user.id, { name: 'SBTR015 Crono', acquisitionCost: 10 })).ok);
   await open(page, '/app/compras/nova');
-  assert.strictEqual(await page.getByLabel('Moeda da compra').inputValue(), '', 'nenhum país vem escolhido');
-  await page.getByLabel('País de origem').fill('Estados Unidos');
-  assert.strictEqual(await page.getByLabel('Moeda da compra').inputValue(), 'USD');
+  assert.strictEqual(await chosen(page, 'Moeda da compra'), '', 'nenhum país vem escolhido');
+  await page.getByLabel('País de origem').pressSequentially('estados');
+  await page.getByRole('option', { name: 'Estados Unidos' }).click();
+  assert.strictEqual(await chosen(page, 'Moeda da compra'), 'USD');
   await page.getByLabel('País de origem').fill('Japão');
-  assert.strictEqual(await page.getByLabel('Moeda da compra').inputValue(), 'JPY');
+  assert.strictEqual(await chosen(page, 'Moeda da compra'), 'JPY');
   await page.getByLabel('Fornecedor').fill('RukaEnvia');
   await page.getByLabel('Cotação do dia').fill('0,035');
-  await page.getByLabel('Tipo de mercadoria').selectOption({ label: 'Relógio' });
-  await page.getByLabel('Marca').fill('Seiko');
-  await page.getByLabel('Modelo ou descrição').fill('SBTR021 Crono');
-  await page.getByLabel('Cor ou detalhe').fill('Couro preto');
+  await page.getByRole('button', { name: 'Adicionar mercadoria' }).click();
+  const novo = page.getByRole('dialog', { name: 'Nova mercadoria' });
+  await choose(novo, 'Tipo', 'Relógio');
+  await novo.getByLabel('Título').fill('Seiko SBTR021 Crono');
+  assert.equal(await novo.getByLabel('Valor de compra').count(), 0, 'o custo vem do pedido');
+  await novo.getByRole('button', { name: 'Salvar e pôr no pedido' }).click();
+  await novo.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByLabel('Fornecedor').inputValue(), 'RukaEnvia', 'o pedido não perde o que foi digitado');
   await page.getByLabel('Valor da mercadoria').fill('24.035');
   await page.getByLabel('Frete').fill('1.370');
-  await page.getByLabel('Taxa de serviço em').selectOption('fixed');
+  await choose(page, 'Taxa de serviço em', 'Valor fixo');
   await page.getByLabel('Taxa de serviço', { exact: true }).fill('2.500');
   await page.getByLabel('Taxa de importação').fill('149,84');
   await page.getByLabel('Valor de venda').fill('2.500');
@@ -581,14 +1154,15 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   await page.getByText('R$ 1.126,52').first().waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-form.png'), fullPage: true });
 
-  await page.getByRole('button', { name: 'Adicionar mercadoria' }).click();
+  await page.getByRole('button', { name: 'Selecionar do estoque' }).click();
+  const lista = page.getByRole('dialog', { name: 'Selecionar mercadoria' });
+  assert.equal(await lista.getByRole('button', { name: /SBTR021/ }).count(), 0, 'a que já está no pedido não aparece');
+  await lista.getByLabel('Buscar mercadoria').fill('sbtr015');
+  await lista.getByRole('button', { name: /SBTR015 Crono/ }).click();
+  await lista.waitFor({ state: 'hidden' });
   assert.strictEqual(await page.getByLabel('Frete').inputValue(), '1.370', 'repete as taxas da mercadoria anterior');
-  await page.getByRole('button', { name: 'Salvar pedido' }).click();
-  await page.getByText('Mercadoria 2: informe o modelo ou a descrição.').waitFor();
-  await page.getByLabel('Tipo de mercadoria').selectOption({ label: 'Pulseira teste' });
-  await page.getByLabel('Modelo ou descrição').fill('SBTR015 Crono');
   await page.getByLabel('Valor da mercadoria').fill('20.900');
-  await page.getByLabel('Taxa de serviço em').selectOption('percent');
+  await choose(page, 'Taxa de serviço em', 'Porcentagem');
   await page.getByLabel('Taxa de serviço (%)').fill('15');
   await page.getByLabel('Valor de venda').fill('2.600');
   await page.getByRole('button', { name: 'Salvar pedido' }).click();
@@ -601,8 +1175,19 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
     await page.setViewportSize({ width: 390, height: 844 });
   }
   assert.strictEqual(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'entrada só depois de concluído');
+  // O pedido em aberto já abre editável; salvar recarrega o mesmo pedido
+  await page.getByLabel('Método de envio').fill('Correios');
+  await page.getByRole('button', { name: /Salvar pedido/ }).click();
+  await page.getByRole('dialog').getByText('Pedido salvo.').first().waitFor();
+  await page.waitForFunction(() => !document.querySelector('dialog[open] [type=submit][aria-busy=true]'));
+  assert.equal(await page.getByLabel('Método de envio').inputValue(), 'Correios');
+  assert.strictEqual(await page.getByRole('button', { name: 'Voltar à ficha anterior' }).count(), 0);
 
   await page.getByRole('radio', { name: 'Concluído' }).click();
+  await page.getByRole('button', { name: 'Dar entrada no estoque' }).waitFor();
+  await page.getByLabel('Observações').fill('x');
+  assert.equal(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'com alteração por salvar, a entrada espera');
+  await page.getByLabel('Observações').fill('');
   await page.getByRole('button', { name: 'Dar entrada no estoque' }).click();
   await page.getByText('2 unidades').first().waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-concluida.png'), fullPage: true });
@@ -617,7 +1202,40 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-item.png'), fullPage: true });
   await open(page, '/app/compras');
   await page.getByText('No estoque').waitFor();
-  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-lista.png') });
+  // A linha abre as mercadorias do pedido sem abrir a ficha; o resto da linha continua abrindo a ficha
+  const goods = page.getByRole('list', { name: /^Mercadorias do pedido/ });
+  const toggle = page.getByRole('button', { name: /^Mercadorias do pedido/ }).first();
+  for (const width of [390, 700, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    // Alturas quadro a quadro: a linha cresce aos poucos, sem salto
+    const heights = await toggle.evaluate(async (button) => {
+      (button as HTMLElement).click();
+      const seen: number[] = [];
+      for (const start = performance.now(); performance.now() - start < 450; ) {
+        await new Promise(requestAnimationFrame);
+        seen.push(document.querySelector('.record-reveal')?.getBoundingClientRect().height ?? 0);
+      }
+      return seen;
+    });
+    const full = heights.at(-1)!;
+    assert.ok(full > 40 && heights.filter((h) => h > 1 && h < full - 1).length >= 3, `abre com animação: ${heights.map(Math.round)}`);
+    await goods.waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('ficha'), null, 'a ficha não abre');
+    assert.deepEqual(await goods.locator('li p').allInnerTexts(), ['Seiko SBTR021 Crono', 'SBTR015 Crono']);
+    for (const text of ['R$ 1.126,52', 'R$ 2.500', 'R$ 2.600']) assert.ok(await goods.getByText(text, { exact: true }).first().isVisible(), text);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sem sobra lateral em ${width}px`);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `compra-lista-${width}.png`) });
+    if (width !== 1440) {
+      await toggle.click();
+      await page.locator('.record-details').waitFor({ state: 'detached', timeout: 2000 });
+    }
+  }
+  await page.getByRole('link', { name: /^Pedido / }).first().dblclick();
+  await page.getByRole('dialog').getByRole('heading', { name: /^Pedido / }).waitFor();
+  await page.getByRole('button', { name: 'Fechar ficha' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.ok(await goods.isVisible(), 'continua aberta depois de ver a ficha');
   await ctx.close();
 });
 
@@ -634,6 +1252,7 @@ test('Usuários: cria com senha provisória, a pessoa entra e vê os dados da lo
   await page.getByRole('button', { name: 'Criar usuário' }).click();
   await page.getByText(/Vendedor Novo já pode entrar/).waitFor({ timeout: 15000 });
   await trackTestUser(email);
+  await page.getByRole('dialog').getByRole('button', { name: 'Trocar senha' }).waitFor();
 
   const other = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'pt-BR' });
   const p = await other.newPage();
@@ -645,10 +1264,9 @@ test('Usuários: cria com senha provisória, a pessoa entra e vê os dados da lo
   await open(p, '/app/clientes');
   assert.ok(await p.getByText('Carlos Alberto').first().isVisible(), 'vê o cliente cadastrado pelo colega');
 
-  await page.getByRole('link', { name: /Vendedor Novo/ }).click();
   await page.getByRole('button', { name: 'Desativar' }).click();
   await page.getByRole('button', { name: 'Confirmar desativação' }).click();
-  await page.getByText('Desativado', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('dialog').getByRole('button', { name: 'Ativar acesso' }).waitFor({ timeout: 15000 });
   await p.goto(`${BASE}/app/clientes`);
   await p.waitForURL((url) => url.pathname === '/acesso-desativado', { timeout: 15000 });
   if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'acesso-desativado.png') });
@@ -679,10 +1297,11 @@ test('troca sem volta e consulta de negócio com acesso ao cliente', async () =>
   const firstDeal = page.locator('.record-link').first();
   const href = await firstDeal.getAttribute('href');
   assert.ok(href?.startsWith('/app/negocios/'));
-  await firstDeal.click();
+  await firstDeal.dblclick();
   await sheet.getByRole('link', { name: 'Ver cliente' }).waitFor();
   await open(page, href!);
   await sheet.getByRole('link', { name: 'Ver cliente' }).click();
+  await sheet.getByRole('button', { name: 'Histórico' }).click();
   await sheet.getByRole('link', { name: 'Nova venda' }).waitFor();
   await ctx.close();
 });
@@ -712,6 +1331,9 @@ test('Conta permite editar e salvar o perfil', async () => {
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel('Nome').fill('Ana Teste');
   await sheet.getByRole('button', { name: 'Salvar dados' }).click();
+  await sheet.locator('[data-sonner-toast][data-type=success]').waitFor();
+  assert.equal(await sheet.getByLabel('Nome').inputValue(), 'Ana Teste');
+  await sheet.getByRole('button', { name: 'Fechar ficha' }).click();
   await sheet.waitFor({ state: 'hidden' });
   await page.getByText('Ana Teste', { exact: true }).first().waitFor();
   await ctx.close();
@@ -755,9 +1377,10 @@ test('cookie de sessão inválido volta ao login sem loop e é removido', async 
   await ctx.close();
 });
 
-test('encerra navegador', async () => {
+test('encerra navegador; nenhum aviso nativo apareceu', async () => {
   await browser?.close();
   if (ids.photo) await user.client.storage.from('item-photos').remove([ids.photo]);
+  assert.deepStrictEqual(browserAlerts, []);
 });
 
 run(`UI: TELAS, RESPONSIVIDADE E FLUXOS NO NAVEGADOR (${BASE})`);

@@ -2,10 +2,13 @@
 // Compras contra o Supabase real: pedido com várias mercadorias, tipos, moedas, status, entrada única no estoque e permissões.
 
 import assert from 'assert';
-import { anonClient, createTestUser, run, sql, test, TestUser } from './helpers';
+import { anonClient, createTestUser, run, seedCustomer, sql, test, TestUser } from './helpers';
 import { getPurchase, lineCost, listPurchases, purchaseTotals, savePurchase, setPurchaseStatus, stockPurchase, type PurchaseInput, type PurchaseLine } from '../../src/lib/domain/purchases';
 import { listItemTypes, saveItemType, setItemTypeActive } from '../../src/lib/domain/item-types';
-import { getDashboard, getItemDetail } from '../../src/lib/domain/app-data';
+import { addItemCost, createItem, type ItemInput } from '../../src/lib/domain/items';
+import { getDashboard, getItemDetail, listPurchaseProducts } from '../../src/lib/domain/app-data';
+import { buildManualSaleCommand } from '../../src/lib/domain/manual-deal-commands';
+import { executeDealCommand } from '../../src/lib/domain/command-executor';
 
 let ana: TestUser;
 let bia: TestUser;
@@ -61,7 +64,7 @@ test('entrada cria uma mercadoria por unidade com o custo das taxas; dois toques
   const detail = (await getItemDetail(ana.client, purchase.items[0].stockItems[0].id))!;
   assert.deepStrictEqual([detail.item.name, detail.item.category, detail.item.identifier, detail.item.status, detail.item.acquisitionCost, detail.item.targetSalePrice],
     ['Seiko SBTR021 Crono', 'relogio', 'Couro preto', 'disponivel', 841.23, 2500]);
-  assert.deepStrictEqual(detail.costs.map((c) => [c.category, c.amount]).sort(), [['importacao', 149.84], ['servico', 87.5], ['transporte', 47.95]]);
+  assert.deepStrictEqual(detail.costs.map((c) => [c.category, c.amount]).sort(), [['Frete', 47.95], ['Importação', 149.84], ['Serviço', 87.5]]);
   assert.strictEqual(detail.item.totalCost, 1126.52);
   assert.deepStrictEqual([detail.purchase?.id, detail.purchase?.number], [id, purchase.number]);
   for (const item of purchase.items) {
@@ -83,16 +86,39 @@ test('depois da entrada o pedido trava; pedido cancelado não edita nem entra, m
 });
 
 test('tipos: cadastrar, não repetir nome, desativar; pedido em dólar e em real com o tipo novo entra no estoque', async () => {
-  assert.ok((await saveItemType(ana.client, { name: '  Pulseira   de teste ', fields: [] })).ok);
+  assert.ok((await saveItemType(ana.client, { name: '  Pulseira   de teste ', fields: [], costTypes: [' Banho  de ouro ', 'banho de OURO', '', 'Couro'] })).ok);
   const type = (await listItemTypes(bia.client)).find((t) => t.name === 'Pulseira de teste')!;
   assert.ok(type.active);
-  const repeated = await saveItemType(bia.client, { name: 'pulseira DE teste', fields: [] });
+  assert.deepStrictEqual(type.costTypes, ['Banho de ouro', 'Couro']);
+  const repeated = await saveItemType(bia.client, { name: 'pulseira DE teste', fields: [], costTypes: [] });
   assert.ok(!repeated.ok && /Já existe/.test(repeated.error));
-  assert.ok((await saveItemType(bia.client, { name: 'Pulseira teste', fields: ['serie'] }, type.code)).ok);
-  assert.ok(!(await saveItemType(bia.client, { name: 'Outro teste', fields: ['x' as 'serie'] })).ok);
+  assert.ok((await saveItemType(bia.client, { name: 'Pulseira teste', fields: [{ key: '', label: 'Largura', kind: 'texto' }], costTypes: ['Costura'] }, type.code)).ok);
+  assert.ok(!(await saveItemType(bia.client, { name: 'Outro teste', fields: [{ key: '', label: 'X', kind: 'foto' as 'texto' }], costTypes: [] })).ok);
+  const field = { key: 'x', label: 'X', kind: 'texto' };
+  assert.ifError((await bia.client.from('item_types').update({ fields: [field] }).eq('code', type.code)).error);
+  for (const fields of [{}, 'x', null, ['serie'], [field, {}], [{ ...field, key: 'A b' }], [{ ...field, label: ' ' }], [{ ...field, kind: 'foto' }], [{ ...field, kind: 'lista' }], Array(41).fill(field)]) {
+    assert.ok((await bia.client.from('item_types').update({ fields }).eq('code', type.code)).error, `banco aceitou ${JSON.stringify(fields).slice(0, 80)}`);
+  }
+
+  assert.ok(!(await saveItemType(bia.client, { name: 'Outro teste', fields: [], costTypes: ['x'.repeat(41)] })).ok);
+  assert.ifError((await bia.client.from('item_types').update({ cost_types: ['X', 'x'.repeat(40)] }).eq('code', type.code)).error);
+  for (const cost_types of [{}, 'x', null, [''], [' Frete'], ['Frete '], [1], [null], ['x'.repeat(41)], Array(61).fill('x')]) {
+    assert.ok((await bia.client.from('item_types').update({ cost_types }).eq('code', type.code)).error, `banco aceitou ${JSON.stringify(cost_types).slice(0, 80)}`);
+  }
+  // Custo: só do tipo da mercadoria; o que já foi lançado sobrevive à mudança do tipo
+  assert.ok((await saveItemType(bia.client, { name: 'Pulseira teste', fields: [], costTypes: ['Costura'] }, type.code)).ok);
+  const strap = { name: 'Pulseira avulsa', category: type.code, acquisitionCost: 100 };
+  assert.ok(!(await createItem(ana.client, ana.id, strap, [{ category: 'Conserto', amount: 10 }])).ok, 'custo de outro tipo');
+  const made = await createItem(ana.client, ana.id, strap, [{ category: 'Costura', amount: 10 }]);
+  assert.ok(made.ok && made.costsSaved);
+  assert.ok((await saveItemType(bia.client, { name: 'Pulseira teste', fields: [], costTypes: ['Fivela'] }, type.code)).ok);
+  assert.ok(!(await addItemCost(ana.client, ana.id, made.itemId, { category: 'Costura', amount: 5 })).ok);
+  assert.ok((await addItemCost(ana.client, ana.id, made.itemId, { category: 'Fivela', description: 'Aço', amount: 5 })).ok);
+  assert.deepStrictEqual((await getItemDetail(ana.client, made.itemId))!.costs.map((c) => [c.category, c.description, c.amount]), [['Costura', 'Costura', 10], ['Fivela', 'Aço', 5]]);
+  assert.ok((await ana.client.from('item_costs').update({ category: ' ' }).eq('item_id', made.itemId)).error, 'custo sempre tem nome');
 
   const goods = line({ itemType: type.code, brand: null, model: 'Pulseira de couro', color: null, unitValue: 10.15, servicePercent: 15, serviceValue: 0, freightValue: 3.5, importTax: 20, declaredValue: null });
-  for (const [originCountry, currency, exchangeRate, costs] of [['Estados Unidos', 'USD', 5.43210987, ['importacao', 'servico', 'transporte']], ['Brasil', 'BRL', 1, ['outros', 'servico', 'transporte']]] as const) {
+  for (const [originCountry, currency, exchangeRate, costs] of [['Estados Unidos', 'USD', 5.43210987, ['Frete', 'Importação', 'Serviço']], ['Brasil', 'BRL', 1, ['Frete', 'Outro', 'Serviço']]] as const) {
     const saved = await savePurchase(ana.client, { ...order([goods]), originCountry, currency, exchangeRate });
     assert.ok(saved.ok, !saved.ok ? saved.error : '');
     assert.ok((await setItemTypeActive(ana.client, type.code, false)).ok, 'desativar não atrapalha pedido aberto');
@@ -101,7 +127,8 @@ test('tipos: cadastrar, não repetir nome, desativar; pedido em dólar e em real
     const purchase = (await getPurchase(ana.client, saved.purchaseId))!;
     assert.deepStrictEqual([purchase.originCountry, purchase.currency, purchase.exchangeRate, purchase.items[0].typeName], [originCountry, currency, exchangeRate, 'Pulseira teste']);
     const detail = (await getItemDetail(ana.client, purchase.items[0].stockItems[0].id))!;
-    assert.deepStrictEqual([detail.item.name, detail.item.category], ['Pulseira de couro', type.code]);
+    assert.deepStrictEqual([detail.item.name, detail.item.category, detail.item.values], ['Pulseira de couro', type.code, { modelo: 'Pulseira de couro' }]);
+    assert.ok((await ana.client.from('items').update({ attributes: [] }).eq('id', detail.item.id)).error, 'valores são sempre um objeto');
     assert.deepStrictEqual(detail.costs.map((c) => c.category).sort(), costs);
     assert.strictEqual(detail.item.totalCost, lineCost(purchase.items[0], exchangeRate).total);
   }
@@ -125,13 +152,84 @@ test('banco recusa dados ruins mesmo sem passar pela tela, sem deixar pedido pel
   assert.strictEqual((await listPurchases(ana.client)).length, before);
 });
 
+test('mercadoria cadastrada ou escolhida no pedido é a mesma peça: a entrada põe o custo nela, sem duplicar', async () => {
+  const make = async (input: ItemInput, costs: { category: string; amount: number }[] = []) => {
+    const res = await createItem(ana.client, ana.id, input, costs);
+    assert.ok(res.ok, !res.ok ? res.error : '');
+    return res.itemId;
+  };
+  const count = async () => (await sql<{ n: number }>('SELECT count(*)::int AS n FROM items'))[0].n;
+  const item = async (itemId: string) => (await getItemDetail(ana.client, itemId))!;
+  const linked = (itemId: string, over: Partial<PurchaseLine> = {}) => line({ itemId, itemType: '', brand: null, model: '', color: null, ...over });
+  const refused = async (items: PurchaseLine[], purchaseId?: string) => {
+    const res = await savePurchase(ana.client, order(items), purchaseId);
+    assert.ok(!res.ok);
+    return res.error;
+  };
+
+  const fresh = await make({ name: 'Crono novo', category: 'relogio', acquisitionCost: 999, targetSalePrice: 2500, forPurchase: true });
+  const old = await make({ name: 'Crono do estoque', acquisitionCost: 300, targetSalePrice: 1800, identifier: 'SN-1' }, [{ category: 'Conserto', amount: 50 }]);
+  const dropped = await make({ name: 'Sai do pedido', category: 'relogio', acquisitionCost: 0, forPurchase: true });
+  const sold = await make({ name: 'Vendido antes da entrada', category: 'relogio', acquisitionCost: 100 });
+  const freshItem = (await item(fresh)).item;
+  assert.deepStrictEqual([freshItem.status, freshItem.acquisitionCost, freshItem.costPending], ['em_preparacao', 0, true], 'nasce sem custo e fora da venda');
+
+  const total = await count();
+  const items = [linked(fresh, { targetSalePrice: 2600 }), linked(old, { quantity: 3, targetSalePrice: null }), linked(dropped), linked(sold)];
+  assert.match(await refused([linked(fresh), linked(fresh)]), /Mercadoria|mercadoria/);
+  const res = await savePurchase(ana.client, order(items));
+  assert.ok(res.ok, !res.ok ? res.error : '');
+  const saved = (await getPurchase(bia.client, res.purchaseId))!;
+  assert.deepStrictEqual(saved.items.map((i) => [i.itemId, i.itemName]), [[fresh, 'Crono novo'], [old, 'Crono do estoque'], [dropped, 'Sai do pedido'], [sold, 'Vendido antes da entrada']]);
+  assert.deepStrictEqual([(await item(old)).item.acquisitionCost, (await item(old)).purchase?.date], [300, null], 'nada muda até a entrada');
+
+  // Uma mercadoria fica em um pedido só, também com dois salvando ao mesmo tempo
+  await refused([linked(old)]);
+  assert.ok(!(await listPurchaseProducts(ana.client)).some((p) => [fresh, old, dropped, sold].includes(p.id)));
+  assert.ok((await listPurchaseProducts(ana.client, saved.id)).some((p) => p.id === old));
+  const race = await make({ name: 'Disputada', acquisitionCost: 10 });
+  assert.deepStrictEqual((await Promise.all([savePurchase(ana.client, order([linked(race)])), savePurchase(bia.client, order([linked(race)]))])).map((r) => r.ok).sort(), [false, true]);
+
+  // Editar mantém os vínculos, solta quem saiu, e um erro não desfaz nada
+  await refused([linked(fresh), line({ model: ' ' })], saved.id);
+  assert.strictEqual((await getPurchase(ana.client, saved.id))!.items[0].itemId, fresh);
+  const kept = saved.items.filter((i) => i.itemId !== dropped);
+  assert.ok((await savePurchase(bia.client, { ...saved, items: kept }, saved.id)).ok);
+  assert.strictEqual((await item(dropped)).purchase, null);
+  assert.ok((await listPurchaseProducts(ana.client)).some((p) => p.id === dropped), 'volta a poder ser escolhida');
+
+  const sale = buildManualSaleCommand({ customerId: await seedCustomer(ana, 'Cliente do pedido'), itemId: sold, totalValue: 2000, paymentMethod: 'pix', cashInflow: 2000 });
+  assert.ok(sale.ok);
+  assert.ok((await executeDealCommand(sale.command, { supabase: ana.client, userId: ana.id, source: 'MANUAL_WEB' })).success);
+  await refused([linked(sold)]);
+  assert.ok((await savePurchase(ana.client, { ...saved, items: kept }, saved.id)).ok, 'vendida continua no pedido em que já estava');
+  assert.strictEqual(await count(), total + 1, 'salvar o pedido não cria mercadoria');
+
+  assert.ok((await setPurchaseStatus(ana.client, saved.id, 'concluida')).ok);
+  assert.deepStrictEqual((await Promise.all([stockPurchase(ana.client, saved.id), stockPurchase(bia.client, saved.id)])).map((r) => r.ok).sort(), [false, true]);
+  assert.strictEqual(await count(), total + 3, 'só as outras 2 unidades nascem na entrada');
+  const [a, b, c] = [await item(fresh), await item(old), await item(sold)];
+  assert.deepStrictEqual([a.item.status, a.item.acquisitionCost, a.item.costPending, a.item.targetSalePrice, a.item.totalCost], ['disponivel', 841.23, false, 2600, 1126.52]);
+  assert.deepStrictEqual([b.item.status, b.item.acquisitionCost, b.item.targetSalePrice, b.item.totalCost], ['disponivel', 841.23, 1800, 1176.52], 'troca o valor de compra, mantém o conserto e soma as taxas');
+  assert.ok(b.purchase?.date);
+  assert.deepStrictEqual([c.item.status, c.item.totalCost], ['vendido', 1126.52]);
+  const [deal] = await sql<{ profit: string }>('SELECT d.recognized_profit AS profit FROM deals d JOIN deal_items i ON i.deal_id = d.id WHERE i.item_id = $1', [sold]);
+  assert.strictEqual(Number(deal.profit), 873.48, 'lucro da venda refeito com o custo do pedido');
+  const units = (await getPurchase(ana.client, saved.id))!.items[1].stockItems.map((s) => s.id);
+  assert.strictEqual(units.length, 3);
+  for (const unit of units.filter((u) => u !== old)) {
+    const twin = (await item(unit)).item;
+    assert.deepStrictEqual([twin.name, twin.identifier ?? null, twin.targetSalePrice, twin.totalCost], ['Crono do estoque', null, 1800, 1126.52]);
+  }
+});
+
 test('visitante e usuário inativo não leem nem gravam; ninguém escreve direto nas tabelas', async () => {
   const calls = [['save_purchase', { p_payload: {} }], ['set_purchase_status', { p_purchase_id: id, p_status: 'pedido' }], ['stock_purchase', { p_purchase_id: id }]] as const;
   for (const client of [anonClient(), inactive.client]) {
     for (const [fn, args] of calls) assert.strictEqual((await client.rpc(fn, args)).error?.code, '42501', fn);
     for (const table of ['purchases', 'purchase_items', 'item_types']) assert.deepStrictEqual((await client.from(table).select('id')).data ?? [], [], table);
   }
-  assert.ok(!(await saveItemType(inactive.client, { name: 'Invasor', fields: [] })).ok);
+  assert.ok(!(await saveItemType(inactive.client, { name: 'Invasor', fields: [], costTypes: [] })).ok);
   assert.ok(!(await setItemTypeActive(inactive.client, 'relogio', false)).ok);
   assert.strictEqual((await ana.client.from('purchases').update({ status: 'pedido' }).eq('id', id)).error?.code, '42501');
   assert.strictEqual((await ana.client.from('purchase_items').delete().eq('purchase_id', id)).error?.code, '42501');

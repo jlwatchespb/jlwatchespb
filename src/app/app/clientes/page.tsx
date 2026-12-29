@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: 'Clientes' };
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ filtro?: string }> }) {
   const { supabase } = await requireSession();
   const [{ filtro }, customers] = await Promise.all([searchParams, listCustomers(supabase)]);
-  const initialFilter = filtro === 'atrasados' ? 'atrasados' : filtro === 'devendo' ? 'devendo' : filtro === 'avulsos' ? 'avulsos' : 'todos';
+  const initialFilter = filtro === 'atrasados' ? 'atrasados' : filtro === 'devendo' ? 'devendo' : filtro === 'avulsos' || filtro === 'inativos' ? filtro : 'todos';
 
   return (
     <div>

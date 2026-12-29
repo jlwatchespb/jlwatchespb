@@ -16,7 +16,7 @@ type QuickAction = { href: string; icon: ReactNode; label: string; hint: string;
 const quickActions: QuickAction[] = [
   { href: '/app/vendas/nova', icon: <ShoppingBag className="h-5 w-5" aria-hidden />, label: 'Nova venda', hint: 'À vista ou parcelada', tone: 'emerald' },
   { href: '/app/receber', icon: <HandCoins className="h-5 w-5" aria-hidden />, label: 'Receber pagamento', hint: 'Parcela, parcial ou quitação', tone: 'amber' },
-  { href: '/app/clientes/novo', icon: <UserPlus className="h-5 w-5" aria-hidden />, label: 'Novo cliente', hint: 'Nome e telefone', tone: 'sky' },
+  { href: '/app/clientes/novo', icon: <UserPlus className="h-5 w-5" aria-hidden />, label: 'Novo cliente', hint: 'Cadastro completo', tone: 'sky' },
   { href: '/app/estoque/novo', icon: <PackagePlus className="h-5 w-5" aria-hidden />, label: 'Nova mercadoria', hint: 'Relógio, pulseira, peça…', tone: 'violet' },
   { href: '/app/emprestimos/novo', icon: <Banknote className="h-5 w-5" aria-hidden />, label: 'Emprestar dinheiro', hint: 'Com juros e parcelas', tone: 'rose' },
   { href: '/app/trocas/nova', icon: <ArrowLeftRight className="h-5 w-5" aria-hidden />, label: 'Nova troca', hint: 'Com ou sem volta', tone: 'cyan' },
@@ -44,7 +44,7 @@ function QuickActionCard({ href, icon, label, hint, tone }: QuickAction) {
   return (
     <Link
       href={href}
-      className="flex min-h-[108px] min-w-0 touch-manipulation flex-col items-start rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-[background-color,border-color,transform] hover:border-emerald-400/35 hover:bg-slate-900 focus-visible:border-emerald-400/70 focus-visible:ring-2 focus-visible:ring-emerald-400/30 active:scale-[0.98] active:bg-slate-800 sm:min-h-[112px] sm:p-3 lg:min-h-36 lg:p-5"
+      className="flex min-h-27 min-w-0 touch-manipulation flex-col items-start rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-[background-color,border-color,transform] hover:border-emerald-400/35 hover:bg-slate-900 focus-visible:border-emerald-400/70 focus-visible:ring-2 focus-visible:ring-emerald-400/30 active:scale-[0.98] active:bg-slate-800 sm:min-h-[112px] sm:p-3 lg:min-h-36 lg:p-5"
     >
       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneClass[tone]}`}>{icon}</span>
       <span className="mt-2 block min-w-0 text-xs font-semibold leading-4 text-white sm:text-base sm:leading-5">{label}</span>

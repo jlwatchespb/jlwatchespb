@@ -94,7 +94,6 @@ export function SaleWizard({
       setError(res.error ?? 'Não consegui salvar a venda. Nada foi gravado.');
       return;
     }
-    dialog.clean();
     dialog.refresh();
     setDone(true);
   };

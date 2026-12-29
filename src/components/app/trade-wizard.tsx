@@ -27,7 +27,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
   const [outValue, setOutValue] = useState('');
   const [inName, setInName] = useState('');
   const typeOptions = itemTypeOptions(types);
-  const [inCategory, setInCategory] = useState(() => (typeOptions.find((t) => t.value === 'outro') ?? typeOptions[0])?.value ?? 'outro');
+  const [inCategory, setInCategory] = useState(typeOptions[0]?.value ?? '');
   const [inValue, setInValue] = useState('');
   const [who, setWho] = useState<TradeDirection | null>(null);
   const [now, setNow] = useState('');
@@ -66,7 +66,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
       customerId: customer.id,
       itemOutId: itemOut.isNew ? undefined : itemOut.id,
       itemOutNew: itemOut.isNew ? { name: itemOut.name, acquisitionCost: itemOut.knownCost } : undefined,
-      itemIn: { name: inName.trim(), evaluatedValue: inCents / 100, category: inCategory },
+      itemIn: { name: inName.trim(), evaluatedValue: inCents / 100, category: inCategory || undefined },
       tradeBalance: diff.balanceCents / 100,
       direction,
       immediateCash: nowCents > 0 ? nowCents / 100 : undefined,
@@ -79,7 +79,6 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
       setError(res.error ?? 'Não consegui salvar a troca. Nada foi gravado.');
       return;
     }
-    dialog.clean();
     dialog.refresh();
     setDone(true);
   };
@@ -140,7 +139,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
     return (
       <WizardStep summary={summary} step={3} total={TOTAL_STEPS} title="O que você recebeu?" onBack={() => setStep(2)} onNext={() => setStep(4)} nextDisabled={!inName.trim() || inCents <= 0}>
         <TextField label="Mercadoria recebida" required value={inName} onChange={(e) => setInName(e.target.value)} placeholder="Honda XRE 300 2021" autoComplete="off" autoFocus />
-        <SelectField label="Tipo" value={inCategory} onChange={(e) => setInCategory(e.target.value)} options={typeOptions} />
+        <SelectField label="Tipo" value={inCategory} onChange={setInCategory} options={typeOptions} />
         <MoneyField label="Valor negociado" required value={inValue} onChange={setInValue} hint="Entra no seu estoque por esse valor" />
       </WizardStep>
     );

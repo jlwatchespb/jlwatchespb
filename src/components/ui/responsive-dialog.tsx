@@ -1,11 +1,14 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { isSheet } from './sheet-path';
+import { Modal } from './modal';
 import { Button, Spinner } from './button';
+import { Toaster, toastHost } from './sonner';
 
 type LoadAction = (path: string) => Promise<ReactNode>;
 
@@ -16,10 +19,10 @@ function focusList() {
 
 interface Controls {
   close: () => void;
+  /** Sem `next`, fecha. Com a própria ficha em `next`, recarrega com o que foi salvo; com outra, abre a outra. */
   onSaved: (message: string, next?: string) => void;
   navigate: (href: string, replace?: boolean) => void;
   refresh: () => void;
-  clean: () => void;
   header: HTMLElement | null;
   footer: HTMLElement | null;
 }
@@ -31,7 +34,7 @@ export function useDialog() {
   return controls;
 }
 
-export function DialogHeader({ title, subtitle, action }: { title: string; subtitle?: ReactNode; action?: ReactNode }) {
+export function DialogHeader({ title, subtitle, action }: { title: ReactNode; subtitle?: ReactNode; action?: ReactNode }) {
   const { header } = useDialog();
   return (
     header &&
@@ -55,7 +58,7 @@ export function DialogFooter({ children, cancel = true }: { children?: ReactNode
     createPortal(
       <>
         {cancel && (
-          <Button variant="ghost" onClick={close}>
+          <Button variant="ghost" className="shrink-0" onClick={close}>
             {children ? 'Cancelar' : 'Fechar'}
           </Button>
         )}
@@ -64,6 +67,36 @@ export function DialogFooter({ children, cancel = true }: { children?: ReactNode
       footer
     )
   );
+}
+
+/** Ficha por cima da ficha: serve para um cadastro no meio de outro, sem perder o que está atrás. */
+export function SheetModal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  // Espera um salvamento que já começou, como a ficha
+  const close = () => {
+    if (!root.current?.querySelector('[aria-busy=true]')) onClose();
+  };
+  const controls: Controls = { close, onSaved: close, navigate: () => {}, refresh: () => {}, header: null, footer };
+  return (
+    <Modal title={title} full onClose={close}>
+      <div ref={root} className="flex min-h-0 flex-1 flex-col">
+        <div className="sheet-body min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+          <Context.Provider value={controls}>{children}</Context.Provider>
+        </div>
+        <footer ref={setFooter} className="sheet-footer flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-4 py-3 sm:px-6">
+          <Button variant="secondary" onClick={close}>
+            Fechar
+          </Button>
+        </footer>
+      </div>
+    </Modal>
+  );
+}
+
+function isTouch(e: MouseEvent) {
+  const type = (e.nativeEvent as PointerEvent).pointerType;
+  return type ? type === 'touch' : matchMedia('(pointer: coarse)').matches;
 }
 
 function changeSheet(href: string, replace = false) {
@@ -78,7 +111,6 @@ function changeSheet(href: string, replace = false) {
 export function DialogProvider({ children, loadAction }: { children: ReactNode; loadAction: LoadAction }) {
   const route = useSearchParams().get('ficha');
   const router = useRouter();
-  const [notice, setNotice] = useState('');
   const [origin, setOrigin] = useState<HTMLElement | null>(null);
   const refreshOnClose = useRef(false);
 
@@ -95,17 +127,13 @@ export function DialogProvider({ children, loadAction }: { children: ReactNode; 
     if (!route && origin && !origin.isConnected && document.activeElement === document.body) focusList();
   }, [children, route, origin]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
   function intercept(e: MouseEvent) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const link = (e.target as Element).closest('a');
     if (!link || link.target || link.origin !== location.origin || !isSheet(link.pathname)) return;
     e.preventDefault();
+    // Nas listas, o mouse só abre com dois cliques. Toque e teclado (detail 0) abrem de primeira.
+    if (link.matches('.record-link') && e.detail === 1 && !isTouch(e)) return;
     setOrigin(link);
     changeSheet(link.pathname + link.search + link.hash);
   }
@@ -119,18 +147,15 @@ export function DialogProvider({ children, loadAction }: { children: ReactNode; 
           key={route}
           route={route}
           origin={origin}
-          announce={(message) => {
+          // A lista está coberta pela ficha: atualiza ao fechar. Antes disso, a troca de endereço da ficha
+          // no meio da atualização faria o Next recarregar a página inteira.
+          onChanged={() => {
             refreshOnClose.current = true;
-            setNotice(message);
           }}
         />
       )}
-      <div
-        role="status"
-        className="pointer-events-none fixed inset-x-0 bottom-28 z-50 mx-auto w-fit rounded-xl bg-white px-5 py-3 font-medium text-black shadow-lg empty:hidden lg:bottom-8"
-      >
-        {notice}
-      </div>
+      {/* Sempre no mesmo canto da tela, com ou sem ficha aberta; no celular, acima da barra de navegação */}
+      <Toaster offset="1.5rem" mobileOffset={{ bottom: 'calc(6.5rem + var(--safe-bottom))' }} />
     </>
   );
 }
@@ -139,31 +164,28 @@ function ResponsiveDialog({
   loadAction,
   route,
   origin,
-  announce,
+  onChanged,
 }: {
   loadAction: LoadAction;
   route: string;
   origin: HTMLElement | null;
-  announce: (message: string) => void;
+  onChanged: () => void;
 }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
-  const dirty = useRef(false);
   const accepted = useRef(false);
   const [header, setHeader] = useState<HTMLElement | null>(null);
   const [footer, setFooter] = useState<HTMLElement | null>(null);
   const [content, setContent] = useState<ReactNode>();
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
+  const reloading = useRef(false);
+  const [version, setVersion] = useState(0);
   const [parent, setParent] = useState(false);
-  const wide = /^\/app\/(compras|vendas|trocas)/.test(route);
   const small = /^\/app\/(conta|usuarios|configuracoes)/.test(route);
 
-  const canLeave = useCallback(() => {
-    if (accepted.current) return true;
-    if (dialog.current?.querySelector('[aria-busy=true]')) return false;
-    return !dirty.current || confirm('Descartar as alterações que ainda não foram salvas?');
-  }, []);
+  // Fechar descarta o que não foi salvo, sem perguntar. Só espera um salvamento que já começou.
+  const canLeave = useCallback(() => accepted.current || !dialog.current?.querySelector('[aria-busy=true]'), []);
 
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -177,6 +199,7 @@ function ResponsiveDialog({
     }
     queueMicrotask(() => setParent(!!history.state?.jlSheet?.parent));
     el.showModal();
+    el.append(toastHost());
     const viewport = window.visualViewport;
     function resize() {
       el.style.setProperty('--height', (viewport?.height ?? innerHeight) + 'px');
@@ -195,6 +218,7 @@ function ResponsiveDialog({
       window.removeEventListener('popstate', back, true);
       viewport?.removeEventListener('resize', resize);
       viewport?.removeEventListener('scroll', resize);
+      document.body.append(toastHost());
       el.close();
       requestAnimationFrame(() => {
         if (document.querySelector('dialog[open]')) return;
@@ -208,9 +232,14 @@ function ResponsiveDialog({
     let live = true;
     loadAction(route)
       .then((node) => {
-        if (live) {
-          setContent(node);
-          setError(false);
+        if (!live) return;
+        setContent(node);
+        setError(false);
+        // Depois de salvar, os campos começam de novo a partir do que ficou gravado
+        if (reloading.current) {
+          reloading.current = false;
+          accepted.current = false;
+          setVersion((v) => v + 1);
         }
       })
       .catch(() => {
@@ -241,28 +270,27 @@ function ResponsiveDialog({
     footer,
     close,
     navigate,
-    clean: () => {
-      dirty.current = false;
-    },
     refresh() {
-      router.refresh();
+      onChanged();
       setRevision((v) => v + 1);
     },
     onSaved(message, next) {
-      dirty.current = false;
       accepted.current = true;
-      announce(message);
-      if (next && next !== route) {
+      toast.success(message);
+      onChanged();
+      // Editar aberto a partir da própria ficha: voltar a ela já mostra o que foi salvo
+      if (next && next === history.state?.jlSheet?.parent) close();
+      else if (next && next !== route) {
         navigate(next, true);
-        router.refresh();
+      } else if (next) {
+        reloading.current = true;
+        controls.refresh();
       } else close();
     },
   };
   function follow(e: MouseEvent) {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    const target = e.target as Element;
-    if (!target.closest('[data-immediate]') && target.closest('[role=radio], [role=checkbox], [data-dirty]')) dirty.current = true;
-    const link = target.closest('a');
+    const link = (e.target as Element).closest('a');
     if (!link || link.target || link.origin !== location.origin || link.download) return;
     e.preventDefault();
     navigate(link.pathname + link.search + link.hash);
@@ -274,7 +302,7 @@ function ResponsiveDialog({
         ref={dialog}
         aria-labelledby="sheet-heading"
         aria-modal="true"
-        className={`jl-dialog ${wide ? 'sheet-wide' : small ? 'sheet-small' : ''}`}
+        className={`jl-dialog ${small ? 'sheet-small' : ''}`}
         onCancel={(e) => {
           e.preventDefault();
           close();
@@ -283,9 +311,6 @@ function ResponsiveDialog({
           if (e.target === e.currentTarget) close();
         }}
         onClickCapture={follow}
-        onChangeCapture={(e) => {
-          if (!(e.target as Element).closest('[data-immediate], input[type=search]')) dirty.current = true;
-        }}
         onKeyDown={(e) => {
           if (e.key !== 'Tab') return;
           const nodes = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,[tabindex="0"]')).filter(
@@ -302,7 +327,7 @@ function ResponsiveDialog({
           <header className="flex shrink-0 items-center gap-1 border-b border-white/10 px-4 py-3 sm:px-6">
             {parent && (
               <button className="grid size-11 place-items-center" aria-label="Voltar à ficha anterior" onClick={close}>
-                <ArrowLeft />
+                <ArrowLeft className="size-6" />
               </button>
             )}
             <div id="sheet-heading" className="flex min-w-0 flex-1 items-center" ref={setHeader}>
@@ -310,7 +335,7 @@ function ResponsiveDialog({
               {content === null && <span>Registro não encontrado</span>}
             </div>
             <button className="grid size-11 shrink-0 place-items-center rounded-xl hover:bg-white/10" aria-label="Fechar ficha" onClick={close}>
-              <X />
+              <X className="size-6" />
             </button>
           </header>
           <div className="sheet-body min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
@@ -329,11 +354,11 @@ function ResponsiveDialog({
             )}
             {content === undefined
               ? !error && (
-                  <div className="p-10 text-center" role="status">
-                    <Spinner /> Carregando…
+                  <div className="grid h-full place-content-center text-slate-400" role="status">
+                    <span><Spinner /> Carregando…</span>
                   </div>
                 )
-              : (content ?? <p>Este registro não está disponível.</p>)}
+              : <Fragment key={version}>{content ?? <p>Este registro não está disponível.</p>}</Fragment>}
           </div>
           <footer ref={setFooter} className="sheet-footer flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-4 py-3 sm:px-6">
             <Button variant="secondary" onClick={close}>

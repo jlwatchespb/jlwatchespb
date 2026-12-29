@@ -1,3 +1,4 @@
+import { hasDocumentLength } from '@/lib/document';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -34,10 +35,9 @@ export default async function LoanDocumentPage({ params, searchParams }: { param
     terms_snapshot: { notes: loan.notes },
   };
   const doc = stored ?? draft;
-  const validDocument = (value: string | null) => !!value && /^[0-9./-]+$/.test(value) && [11, 14].includes(value.replace(/\D/g, '').length);
   const missing = [
-    !store.name && 'nome da loja', !validDocument(store.document) && 'CPF/CNPJ da loja', !store.address && 'endereço da loja',
-    !customer.name && 'nome do devedor', !validDocument(customer.document) && 'CPF/CNPJ do devedor', !customer.address && 'endereço do devedor',
+    !store.name && 'nome da loja', !hasDocumentLength(store.document) && 'CPF/CNPJ da loja', !store.address && 'endereço da loja',
+    !customer.name && 'nome do devedor', !hasDocumentLength(customer.document) && 'CPF/CNPJ do devedor', !customer.address && 'endereço do devedor',
   ].filter(Boolean) as string[];
   const c = doc.creditor_snapshot;
   const d = doc.debtor_snapshot;

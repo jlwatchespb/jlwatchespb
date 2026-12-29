@@ -8,7 +8,14 @@ export default async function NewCustomerPage({ searchParams }: { searchParams: 
   const returnTo = voltar ? safeNextPath(voltar, '') || undefined : undefined;
   return (
     <div>
-      <DialogHeader title="Novo cliente" />
+      <DialogHeader
+        title={
+          <>
+            Cliente <span className="font-normal text-slate-400">| Novo</span>
+          </>
+        }
+        subtitle="Preencha os dados para registrar um novo cliente"
+      />
       <CustomerForm returnTo={returnTo} />
     </div>
   );

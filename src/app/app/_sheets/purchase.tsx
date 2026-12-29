@@ -1,21 +1,26 @@
 import { DialogHeader } from '@/components/ui/responsive-dialog';
 import Link from 'next/link';
-import { Pencil } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import {
   getPurchase,
   isPurchaseEditable,
   lineCost,
+  listPurchases,
   purchaseItemName,
   purchaseStatusView,
   purchaseTotals,
   splitByPayers,
 } from '@/lib/domain/purchases';
+import { listItemTypes } from '@/lib/domain/item-types';
+import { todayISO } from '@/lib/domain/loan-plan';
 import { findCurrency, formatCurrency } from '@/lib/currencies';
 import { formatBRL, formatDate } from '@/lib/format';
+import { PurchaseForm } from '@/components/app/purchase-form';
 import { PurchasePanel } from '@/components/app/purchase-panel';
 import { Alert, Badge, Card, Row, SectionTitle } from '@/components/ui/layout';
+import { purchaseSuggestions } from '../compras/suggestions';
 
+/** Pedido em aberto já abre para edição, com o status no topo; no estoque ou cancelado, só leitura. */
 export default async function PurchasePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireSession();
@@ -27,38 +32,42 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
   const rate = purchase.exchangeRate.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 8 });
   const money = (value: number) => formatCurrency(value, purchase.currency);
   const foreign = purchase.currency !== 'BRL';
+  const panel = {
+    id,
+    status: purchase.status,
+    units: totals.units,
+    cost: totals.cost,
+    national: !foreign,
+    withoutTax: purchase.items.filter((i) => i.importTax === 0).reduce((acc, i) => acc + i.quantity, 0),
+  };
   /** Em real, o valor original e o convertido são o mesmo. */
   const inCurrency = (label: string, value: number) => (foreign ? `${label} (${money(value)})` : label);
 
+  const header = (
+    <DialogHeader
+      title={`Pedido ${purchase.number}`}
+      subtitle={<Badge tone={view.tone}>{purchase.stockedAt ? 'No estoque' : view.label}</Badge>}
+    />
+  );
+
+  if (isPurchaseEditable(purchase)) {
+    const [recent, types] = await Promise.all([listPurchases(supabase, 20), listItemTypes(supabase)]);
+    return (
+      <div>
+        {header}
+        <PurchaseForm panel={panel} number={purchase.number} initial={purchase} types={types} suggestions={purchaseSuggestions(recent)} today={todayISO()} />
+      </div>
+    );
+  }
+
   return (
     <div>
-      <DialogHeader
-        title={`Pedido ${purchase.number}`}
-        subtitle={<Badge tone={view.tone}>{purchase.stockedAt ? 'No estoque' : view.label}</Badge>}
-        action={
-          isPurchaseEditable(purchase) ? (
-            <Link
-              href={`/app/compras/${id}/editar`}
-              aria-label="Editar pedido"
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full text-slate-300 hover:bg-white/5"
-            >
-              <Pencil className="h-5 w-5" aria-hidden />
-            </Link>
-          ) : null
-        }
-      />
+      {header}
 
       {purchase.stockedAt ? (
         <Alert tone="success">Entrada no estoque feita. Cada mercadoria já está lá com o custo completo.</Alert>
       ) : (
-        <PurchasePanel
-          id={id}
-          status={purchase.status}
-          units={totals.units}
-          cost={totals.cost}
-          national={!foreign}
-          withoutTax={purchase.items.filter((i) => i.importTax === 0).reduce((acc, i) => acc + i.quantity, 0)}
-        />
+        <PurchasePanel {...panel} />
       )}
 
       <SectionTitle>Resumo</SectionTitle>

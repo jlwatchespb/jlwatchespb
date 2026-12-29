@@ -11,7 +11,7 @@ import { Alert } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
 import { MoneyField, TextField } from '@/components/ui/form';
 
-function SearchBox({ value, onChange, label, placeholder }: { value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
+export function SearchBox({ value, onChange, label, placeholder }: { value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
   const id = useId();
   return (
     <div className="relative">
@@ -51,7 +51,8 @@ export function CustomerPicker({
   const [creating, setCreating] = useState(false);
   const [extra, setExtra] = useState<CustomerOption[]>([]);
   const all = useMemo(() => [...extra, ...customers], [extra, customers]);
-  const results = all.filter((c) => matchesSearch(query, c.name, c.phone)).slice(0, MAX_RESULTS);
+  // Inativo só aparece quando é procurado
+  const results = all.filter((c) => (query.trim() ? matchesSearch(query, c.name, c.tradeName, c.phone) : c.isActive !== false || c.id === selectedId)).slice(0, MAX_RESULTS);
 
   return (
     <div className="space-y-3">
@@ -72,6 +73,7 @@ export function CustomerPicker({
                   <span className="block truncate text-base font-semibold text-white">{c.name}</span>
                   {c.phone ? <span className="block text-sm text-slate-400">{formatPhone(c.phone)}</span> : null}
                 </span>
+                {c.isActive === false ? <span className="shrink-0 text-sm text-rose-200">Inativo</span> : null}
                 {c.owes > 0 ? <span className="tabular shrink-0 text-sm text-amber-300">deve {formatBRL(c.owes)}</span> : null}
                 {selectedId === c.id ? <Check className="h-5 w-5 shrink-0 text-emerald-300" aria-hidden /> : null}
               </button>
@@ -195,7 +197,7 @@ export function ItemPicker({
 
   return (
     <div className="space-y-3">
-      <SearchBox value={query} onChange={setQuery} label="Buscar no estoque" placeholder="Buscar no estoque (nome, IMEI, placa)" />
+      <SearchBox value={query} onChange={setQuery} label="Buscar no estoque" placeholder="Buscar no estoque (título, marca, modelo)" />
       {results.length > 0 ? (
         <ul className="space-y-2">
           {results.map((i) => (
@@ -284,7 +286,7 @@ function QuickItemForm({ initialName, onCreated, onCancel, unstocked }: { initia
   return (
     <div className="space-y-3 rounded-2xl border border-white/10 bg-white/3 p-4">
       <p className="text-base font-semibold text-white">{unstocked ? 'Mercadoria fora do estoque' : 'Cadastrar mercadoria'}</p>
-      <TextField label="Nome / descrição" required value={name} onChange={(e) => setName(e.target.value)} autoFocus autoComplete="off" placeholder="iPhone 13 128GB Preto" />
+      <TextField label="Título" required value={name} onChange={(e) => setName(e.target.value)} autoFocus autoComplete="off" placeholder="iPhone 13 128GB Preto" />
       <MoneyField
         label={unstocked ? 'Quanto você pagou nela' : 'Valor de compra'}
         required={!unstocked}

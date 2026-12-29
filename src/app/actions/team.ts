@@ -24,7 +24,7 @@ async function audit(supabase: SupabaseClient, authorId: string, targetId: strin
   if (error) console.error('[team] auditoria não gravada:', error.message);
 }
 
-export async function createMemberAction(prevState: AuthState | null, formData: FormData): Promise<AuthState> {
+export async function createMemberAction(prevState: AuthState | null, formData: FormData): Promise<AuthState & { memberId?: string }> {
   const session = await actionSession();
   if (!session) return { error: NOT_AUTHENTICATED };
   const admin = createAdminClient();
@@ -51,7 +51,7 @@ export async function createMemberAction(prevState: AuthState | null, formData: 
   }
   await audit(session.supabase, session.user.id, data.user.id, 'CREATE_USER', { email, full_name: fullName });
   revalidatePath('/app/usuarios');
-  return { success: true, message: `${fullName} já pode entrar com o e-mail e a senha informados.` };
+  return { success: true, memberId: data.user.id, message: `${fullName} já pode entrar com o e-mail e a senha informados.` };
 }
 
 export async function setMemberActiveAction(memberId: string, active: boolean): Promise<TeamResult> {

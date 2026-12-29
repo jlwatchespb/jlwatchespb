@@ -8,6 +8,8 @@ import { Badge } from '@/components/ui/layout';
 
 type Filter = 'disponiveis' | 'reservados' | 'vendidos' | 'revisar' | 'todos';
 
+/** O custo de quem está num pedido de compra chega na entrada: não é pendência. */
+const needsReview = (i: StockItemView) => i.isProvisional || (i.costPending && i.status !== 'em_preparacao');
 const statusTone = { available: 'emerald', trade_in: 'sky', reserved: 'amber', sold: 'neutral', preparing: 'violet', returned: 'neutral' } as const;
 
 export function StockList({ items, initialFilter = 'disponiveis' }: { items: StockItemView[]; initialFilter?: Filter }) {
@@ -22,9 +24,9 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
         : filter === 'vendidos'
           ? i.status === 'vendido'
           : filter === 'revisar'
-            ? i.isProvisional || i.costPending
+            ? needsReview(i)
             : true;
-  const visible = items.filter(byFilter).filter((i) => matchesSearch(query, i.name, i.brand, i.model, i.imei, i.plate, i.serialNumber, i.identifier));
+  const visible = items.filter(byFilter).filter((i) => matchesSearch(query, i.name, i.identifier, ...Object.values(i.values).map((v) => (typeof v === 'number' ? String(v).replace('.', ',') : typeof v === 'string' ? v : null))));
   const label: Record<Filter, string> = {
     disponiveis: 'Disponíveis',
     reservados: 'Reservados',
@@ -32,7 +34,7 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
     revisar: 'Revisar',
     todos: 'Todos',
   };
-  const hasReview = items.some((i) => i.isProvisional || i.costPending);
+  const hasReview = items.some(needsReview);
   const filters = (Object.keys(label) as Filter[]).filter((f) => f !== 'revisar' || hasReview || filter === 'revisar');
 
   return (
@@ -49,7 +51,7 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar (nome, IMEI, placa)"
+              placeholder="Buscar (título, marca, cor…)"
               className="min-h-12 w-full rounded-xl border border-white/10 bg-slate-900/80 pl-12 pr-4 text-base text-white placeholder-slate-500 focus:border-emerald-400"
             />
           </div>
@@ -73,7 +75,7 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
       {visible.length === 0 ? (
         <p className="py-6 text-center text-base text-slate-400">{query ? `Nada com “${query}”.` : 'Nenhuma mercadoria neste filtro.'}</p>
       ) : (
-        <Records label="Lista de estoque" columns={['Mercadoria', 'Identificação', 'Situação', 'Custo total', 'Venda sugerida', 'Ações']}>
+        <Records label="Lista de estoque" columns={['Mercadoria', 'Identificação', 'Status', 'Custo total', 'Venda sugerida', 'Ações']}>
           {visible.map((i) => (
             <tr key={i.id}>
               <Cell label="Mercadoria">
@@ -83,7 +85,7 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
                     <img src={i.photoUrl} alt="" className="size-10 shrink-0 rounded-lg object-cover" />
                   ) : (
                     <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/5 text-slate-400">
-                      <Package size={20} />
+                      <Package className="size-5" />
                     </span>
                   )}
                   <div>
@@ -92,12 +94,12 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
                   </div>
                 </div>
               </Cell>
-              <Cell label="Identificação">{[i.identifier, i.serialNumber, i.imei, i.plate].filter(Boolean).join(' · ') || '—'}</Cell>
-              <Cell label="Situação">
+              <Cell label="Identificação">{i.identifier || '—'}</Cell>
+              <Cell label="Status">
                 <div className="flex flex-wrap gap-1">
                   <Badge tone={statusTone[i.statusKey]}>{i.statusLabel}</Badge>
                   {i.isProvisional && <Badge tone="amber">Avulsa</Badge>}
-                  {i.costPending && <Badge tone="rose">Sem custo</Badge>}
+                  {i.costPending && i.status !== 'em_preparacao' && <Badge tone="rose">Sem custo</Badge>}
                 </div>
               </Cell>
               <Cell label="Custo total">{i.costPending ? '—' : formatBRL(i.totalCost)}</Cell>

@@ -21,6 +21,9 @@ export interface Payer {
 }
 
 export interface PurchaseLine {
+  /** Mercadoria cadastrada que está neste pedido. Sem ela (pedidos antigos), a mercadoria nasce na entrada com os dados da linha. */
+  itemId?: string | null;
+  itemName?: string | null;
   /** Código do tipo cadastrado em Configurações. */
   itemType: string;
   brand: string | null;
@@ -67,7 +70,7 @@ export interface Purchase extends Omit<PurchaseInput, 'items'> {
 
 // ------------------------------------------------------------------ contas
 
-export const purchaseItemName = (i: Pick<PurchaseLine, 'brand' | 'model'>) => [i.brand, i.model].filter(Boolean).join(' ');
+export const purchaseItemName = (i: Pick<PurchaseLine, 'itemName' | 'brand' | 'model'>) => i.itemName || [i.brand, i.model].filter(Boolean).join(' ');
 
 /** Valor × cotação em centavos de real, com o mesmo arredondamento do banco (metade para cima). */
 export function convertToCents(value: number, exchangeRate: number): number {
@@ -175,8 +178,8 @@ export function purchaseError(input: PurchaseInput): string | null {
   if (input.items.length > 100) return 'Um pedido aceita até 100 mercadorias diferentes.';
   for (const [i, line] of input.items.entries()) {
     const which = `Mercadoria ${i + 1}`;
-    if (!line.itemType) return `${which}: escolha o tipo.`;
-    if (!line.model?.trim()) return `${which}: informe o modelo ou a descrição.`;
+    if (!line.itemId && !line.itemType) return `${which}: escolha o tipo.`;
+    if (!line.itemId && !line.model?.trim()) return `${which}: informe o modelo ou a descrição.`;
     if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 100) return `${which}: a quantidade vai de 1 a 100.`;
     if (!isAmount(line.unitValue) || line.unitValue === 0) return `${which}: informe o valor da mercadoria.`;
     if (!isAmount(line.serviceValue) || !isAmount(line.freightValue) || !isAmount(line.importTax)) return `${which}: confira taxa de serviço, frete e importação.`;
@@ -201,7 +204,7 @@ interface Row {
   id: string; number: number; status: PurchaseStatus; ordered_on: string; expected_on: string | null; received_on: string | null;
   origin_country: string; origin: string | null; shipping_method: string | null; currency: string; exchange_rate: number; notes: string | null; stocked_at: string | null;
   purchase_items: Array<{
-    id: string; position: number; item_type: string; brand: string | null; model: string; color: string | null; quantity: number; declared_value: number | null; unit_value: number;
+    id: string; position: number; item_type: string | null; brand: string | null; model: string; color: string | null; quantity: number; declared_value: number | null; unit_value: number;
     service_percent: number | null; service_value: number; freight_value: number; import_tax: number; target_sale_price: number | null; payers: Payer[];
     item_types: { name: string } | null; items: Array<{ id: string; name: string }>;
   }>;
@@ -214,7 +217,8 @@ function toPurchase(row: Row): Purchase {
     id: row.id, number: row.number, status: row.status, orderedOn: row.ordered_on, expectedOn: row.expected_on, receivedOn: row.received_on,
     originCountry: row.origin_country, origin: row.origin, shippingMethod: row.shipping_method, currency: row.currency, exchangeRate: Number(row.exchange_rate), notes: row.notes, stockedAt: row.stocked_at,
     items: [...row.purchase_items].sort((a, b) => a.position - b.position).map((i) => ({
-      id: i.id, itemType: i.item_type, typeName: i.item_types?.name ?? i.item_type, brand: i.brand, model: i.model, color: i.color, quantity: i.quantity,
+      id: i.id, itemId: row.stocked_at ? null : i.items?.[0]?.id ?? null, itemName: i.items?.[0]?.name ?? null,
+      itemType: i.item_type ?? '', typeName: i.item_types?.name ?? i.item_type ?? '', brand: i.brand, model: i.model, color: i.color, quantity: i.quantity,
       declaredValue: orNull(i.declared_value), unitValue: Number(i.unit_value), servicePercent: orNull(i.service_percent), serviceValue: Number(i.service_value),
       freightValue: Number(i.freight_value), importTax: Number(i.import_tax), targetSalePrice: orNull(i.target_sale_price),
       payers: i.payers.map((p) => ({ name: p.name, percent: Number(p.percent) })), stockItems: i.items ?? [],
@@ -243,6 +247,7 @@ type RpcError = { message: string; hint?: string | null; code?: string };
 
 function rpcMessage(error: RpcError, fallback: string): string {
   if (error.hint === 'PURCHASE_LOCKED') return 'Este pedido já foi encerrado. Atualize a tela.';
+  if (error.hint === 'ITEM_UNAVAILABLE') return 'Uma das mercadorias já está em outro pedido ou foi vendida. Tire essa mercadoria e tente de novo.';
   if (error.hint === 'PURCHASE_NOT_FINISHED') return 'Marque o pedido como concluído antes de dar entrada no estoque.';
   if (error.code === 'P0002') return 'Pedido não encontrado.';
   return fallback;
@@ -256,7 +261,7 @@ export async function savePurchase(supabase: SupabaseClient, input: PurchaseInpu
       id: id ?? null, ordered_on: input.orderedOn, expected_on: input.expectedOn || null, origin_country: input.originCountry.trim(), origin: input.origin, shipping_method: input.shippingMethod,
       currency: input.currency, exchange_rate: input.exchangeRate, notes: input.notes,
       items: input.items.map((l) => ({
-        item_type: l.itemType, brand: l.brand, model: l.model, color: l.color, quantity: l.quantity, declared_value: l.declaredValue, unit_value: l.unitValue,
+        item_id: l.itemId ?? null, item_type: l.itemType || null, brand: l.brand, model: l.model, color: l.color, quantity: l.quantity, declared_value: l.declaredValue, unit_value: l.unitValue,
         service_percent: l.servicePercent,
         service_value: l.servicePercent === null ? l.serviceValue : serviceFromPercent(l.unitValue, l.servicePercent, input.currency),
         freight_value: l.freightValue, import_tax: l.importTax, target_sale_price: l.targetSalePrice,

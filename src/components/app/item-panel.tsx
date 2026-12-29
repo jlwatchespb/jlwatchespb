@@ -1,73 +1,94 @@
 'use client';
-// Custos agregados e status da mercadoria (tela de detalhe). Custo total = compra + custos (motor de CMV).
+// Custos agregados da mercadoria. Custo total = compra + custos (motor de CMV).
 import { useState, useTransition } from 'react';
 import { useDialog } from '@/components/ui/responsive-dialog';
 import { Plus, Trash2 } from 'lucide-react';
-import { addItemCostFormAction, removeItemCostAction, setItemStatusAction } from '@/app/actions/items';
-import { COST_CATEGORIES, costCategoryLabel } from '@/lib/domain/views';
+import { addItemCostFormAction, removeItemCostAction } from '@/app/actions/items';
+import { saleMargin } from '@/lib/domain/items';
+import { toCents } from '@/lib/finance/money';
 import { formatBRL, parseMoneyInput } from '@/lib/format';
 import { Alert, Card, Row } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
-import { Choice, MoneyField, SelectField, TextField } from '@/components/ui/form';
+import { Modal } from '@/components/ui/modal';
+import { MoneyField, SelectField, TextField } from '@/components/ui/form';
 
-interface Cost {
+export interface Cost {
   id: string;
   category: string;
   description: string;
   amount: number;
 }
+type NewCost = Omit<Cost, 'id'>;
+/** Resposta de quem grava: o erro a mostrar, ou null quando deu certo. */
+type Saved = Promise<string | null>;
 
-export function ItemCostsPanel({ itemId, acquisitionCost, costs, editable }: { itemId: string; acquisitionCost: number; costs: Cost[]; editable: boolean }) {
-  const dialog = useDialog();
-  const [adding, setAdding] = useState(false);
-  const [category, setCategory] = useState('reparo');
+function CostDialog({ costTypes, onAdd, onClose }: { costTypes: string[]; onAdd: (cost: NewCost) => Saved; onClose: () => void }) {
+  const [category, setCategory] = useState(costTypes.length === 1 ? costTypes[0] : '');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const total = acquisitionCost + costs.reduce((acc, c) => acc + c.amount, 0);
+  return (
+    <Modal title="Adicionar custo" busy={pending} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = parseMoneyInput(amount);
+          if (!category) return setError('Escolha o tipo de custo.');
+          if (value === null || value <= 0) return setError('Informe o valor do custo.');
+          setError(null);
+          startTransition(async () => {
+            const failed = await onAdd({ category, description: description.trim(), amount: value }).catch(() => 'Sem conexão. Confira se o custo foi salvo antes de tentar de novo.');
+            if (failed) setError(failed);
+            else onClose();
+          });
+        }}
+      >
+        <SelectField label="Tipo de custo" required value={category} onChange={setCategory} options={costTypes.map((name) => ({ value: name, label: name }))} />
+        <TextField label="Descrição" value={description} onChange={(e) => setDescription(e.target.value)} hint="Opcional (ex.: troca de vidro)" autoComplete="off" maxLength={200} />
+        <MoneyField label="Valor" required value={amount} onChange={setAmount} />
+        {error ? <Alert>{error}</Alert> : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" disabled={pending} onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={pending}>
+            Adicionar
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
-  const add = () => {
-    const value = parseMoneyInput(amount);
-    if (value === null || value <= 0) {
-      setError('Informe o valor do custo.');
-      return;
-    }
-    setError(null);
-    startTransition(async () => {
-      const res = await addItemCostFormAction(itemId, { category, description, amount: value });
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      setAdding(false);
-      setAmount('');
-      setDescription('');
-      dialog.refresh();
-    });
-  };
+const costLabel = (c: Cost) => (c.description && c.description !== c.category ? `${c.category} · ${c.description}` : c.category);
 
-  const remove = (costId: string) =>
-    startTransition(async () => {
-      const res = await removeItemCostAction(costId);
-      if (!res.ok) setError(res.error);
-      else dialog.refresh();
-    });
+/** Compra + custos = total. Quem usa decide onde gravar. */
+export function CostsCard({ acquisitionCost, salePrice, costs, costTypes, editable, noMargin, onAdd, onRemove }: { acquisitionCost: number; salePrice: number | null; costs: Cost[]; costTypes: string[]; editable: boolean; noMargin: string; onAdd: (cost: NewCost) => Saved; onRemove: (id: string) => Saved }) {
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  // Sem preço ou sem custo não há margem: `noMargin` diz o que falta
+  const totalCents = toCents(acquisitionCost) + costs.reduce((acc, c) => acc + toCents(c.amount), 0);
+  const margin = salePrice === null ? null : saleMargin(salePrice, totalCents / 100);
+  const remove = (id: string) =>
+    startTransition(async () => setError(await onRemove(id).catch(() => 'Sem conexão. Tente de novo.')));
 
   return (
     <Card>
-      <Row label="Compra" value={formatBRL(acquisitionCost)} />
+      <Row label="Compra" value={formatBRL(acquisitionCost)} tone="buy" />
       {costs.map((c) => (
         <div key={c.id} className="flex items-center gap-2">
           <div className="flex-1">
-            <Row label={c.description && c.description !== costCategoryLabel(c.category) ? `${costCategoryLabel(c.category)} · ${c.description}` : costCategoryLabel(c.category)} value={formatBRL(c.amount)} />
+            <Row label={costLabel(c)} value={formatBRL(c.amount)} tone="extra" />
           </div>
           {editable ? (
             <button
               type="button"
               onClick={() => remove(c.id)}
               disabled={pending}
-              aria-label={`Remover custo ${costCategoryLabel(c.category)} de ${formatBRL(c.amount)}`}
+              aria-label={`Remover custo ${c.category} de ${formatBRL(c.amount)}`}
               className="inline-flex h-11 w-11 items-center justify-center rounded-full text-slate-400 hover:bg-white/5 hover:text-rose-300"
             >
               <Trash2 className="h-5 w-5" aria-hidden />
@@ -76,62 +97,54 @@ export function ItemCostsPanel({ itemId, acquisitionCost, costs, editable }: { i
         </div>
       ))}
       <div className="mt-1 border-t border-white/10 pt-1">
-        <Row label="Custo total" value={formatBRL(total)} strong tone="sky" />
+        <Row label="Custo total" value={formatBRL(totalCents / 100)} strong tone="total" />
       </div>
-
-      {editable ? (
-        adding ? (
-          <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
-            <SelectField label="Tipo de custo" value={category} onChange={(e) => setCategory(e.target.value)} options={COST_CATEGORIES} />
-            <TextField label="Descrição" value={description} onChange={(e) => setDescription(e.target.value)} hint="Opcional (ex.: troca de tela)" autoComplete="off" />
-            <MoneyField label="Valor" required value={amount} onChange={setAmount} autoFocus />
-            {error ? <Alert>{error}</Alert> : null}
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="ghost" onClick={() => setAdding(false)}>
-                Cancelar
-              </Button>
-              <Button onClick={add} loading={pending}>
-                Adicionar
-              </Button>
-            </div>
-          </div>
-        ) : (
+      <div className="mt-1 border-t border-white/10 pt-1">
+        {margin ? (
           <>
-            {error ? <div className="mt-3"><Alert>{error}</Alert></div> : null}
-            <Button variant="secondary" className="mt-3 w-full" onClick={() => setAdding(true)}>
-              <Plus className="h-5 w-5" aria-hidden /> Adicionar custo
-            </Button>
+            <Row label="Preço de venda" value={formatBRL(salePrice)} tone="sale" />
+            <Row
+              label="Margem prevista"
+              value={`${formatBRL(margin.value)}${margin.percent === null ? '' : ` (${margin.percent.toLocaleString('pt-BR')}%)`}`}
+              strong
+              tone={margin.value < 0 ? 'rose' : 'profit'}
+            />
           </>
-        )
+        ) : (
+          <p className="py-1.5 text-base text-slate-400">{noMargin}</p>
+        )}
+      </div>
+      {error ? <div className="mt-3"><Alert>{error}</Alert></div> : null}
+      {editable && costTypes.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-400">Este tipo de mercadoria não tem tipos de custo. Cadastre em Configurações → Tipos de mercadoria.</p>
+      ) : editable ? (
+        <Button variant="secondary" className="mt-3 w-full" onClick={() => setAdding(true)}>
+          <Plus className="h-5 w-5" aria-hidden /> Adicionar custo
+        </Button>
       ) : null}
+      {adding ? <CostDialog costTypes={costTypes} onAdd={onAdd} onClose={() => setAdding(false)} /> : null}
     </Card>
   );
 }
 
-export function ItemStatusToggle({ itemId, status }: { itemId: string; status: 'disponivel' | 'reservado' }) {
+/** Mercadoria já cadastrada: cada custo é gravado na hora. */
+export function ItemCostsPanel({ itemId, acquisitionCost, salePrice, costPending, costs, costTypes, editable }: { itemId: string; acquisitionCost: number; salePrice: number | null; costPending: boolean; costs: Cost[]; costTypes: string[]; editable: boolean }) {
   const dialog = useDialog();
-  const [pending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const done = (res: { ok: true } | { ok: false; error: string }) => {
+    if (!res.ok) return res.error;
+    dialog.refresh();
+    return null;
+  };
   return (
-    <div aria-busy={pending} className="space-y-2">
-      <Choice
-        label="Situação"
-        value={status}
-        onChange={(next) => {
-          if (pending || next === status) return;
-          startTransition(async () => {
-            const res = await setItemStatusAction(itemId, next);
-            if (!res.ok) setError(res.error);
-            else dialog.refresh();
-          });
-        }}
-        options={[
-          { value: 'disponivel', label: 'Disponível' },
-          { value: 'reservado', label: 'Reservado' },
-        ]}
-      />
-      {pending ? <p className="text-sm text-slate-400" role="status">Salvando…</p> : null}
-      {error ? <Alert>{error}</Alert> : null}
-    </div>
+    <CostsCard
+      acquisitionCost={acquisitionCost}
+      salePrice={costPending ? null : salePrice}
+      noMargin={costPending ? 'Informe quanto você pagou para ver a margem.' : editable ? 'Salve o preço de venda na aba Dados para ver a margem.' : 'Sem preço de venda registrado.'}
+      costs={costs}
+      costTypes={costTypes}
+      editable={editable}
+      onAdd={async (cost) => done(await addItemCostFormAction(itemId, cost))}
+      onRemove={async (id) => done(await removeItemCostAction(id))}
+    />
   );
 }

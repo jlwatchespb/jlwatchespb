@@ -5,24 +5,25 @@ import { Search } from 'lucide-react';
 import type { CustomerListItem } from '@/lib/domain/app-data';
 import { formatBRL, formatPhone, matchesSearch } from '@/lib/format';
 
-type Filter = 'todos' | 'devendo' | 'atrasados' | 'avulsos';
+type Filter = 'todos' | 'devendo' | 'atrasados' | 'avulsos' | 'inativos';
 
 export function CustomerList({ customers, initialFilter = 'todos' }: { customers: CustomerListItem[]; initialFilter?: Filter }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>(initialFilter);
 
   const visible = customers
-    .filter((c) => (filter === 'devendo' ? c.owes > 0 : filter === 'atrasados' ? c.overdue > 0 : filter === 'avulsos' ? c.isProvisional : true))
-    .filter((c) => matchesSearch(query, c.name, c.phone, c.document));
+    .filter((c) => (filter === 'devendo' ? c.owes > 0 : filter === 'atrasados' ? c.overdue > 0 : filter === 'avulsos' ? c.isProvisional : filter === 'inativos' ? !c.isActive : true))
+    .filter((c) => matchesSearch(query, c.name, c.tradeName, c.phone, c.document, c.document?.replace(/[^A-Z0-9]/gi, '')));
 
   const counts = {
     todos: customers.length,
     devendo: customers.filter((c) => c.owes > 0).length,
     atrasados: customers.filter((c) => c.overdue > 0).length,
     avulsos: customers.filter((c) => c.isProvisional).length,
+    inativos: customers.filter((c) => !c.isActive).length,
   };
-  const filters: Filter[] = ['todos', 'devendo', 'atrasados', ...(counts.avulsos > 0 || filter === 'avulsos' ? (['avulsos'] as Filter[]) : [])];
-  const labels: Record<Filter, string> = { todos: 'Todos', devendo: 'Devendo', atrasados: 'Atrasados', avulsos: 'Avulsos' };
+  const filters: Filter[] = ['todos', 'devendo', 'atrasados', ...(['avulsos', 'inativos'] as const).filter((f) => counts[f] > 0 || filter === f)];
+  const labels: Record<Filter, string> = { todos: 'Todos', devendo: 'Devendo', atrasados: 'Atrasados', avulsos: 'Avulsos', inativos: 'Inativos' };
 
   return (
     <div className="space-y-4">
@@ -67,6 +68,8 @@ export function CustomerList({ customers, initialFilter = 'todos' }: { customers
             <tr key={c.id}>
               <Cell label="Cliente">
                 <RecordLink href={`/app/clientes/${c.id}`}>{c.name}</RecordLink> {c.isProvisional && <span className="text-amber-200">Avulso</span>}
+                {!c.isActive && <span className="text-rose-200">Inativo</span>}
+                {c.tradeName ? <small>{c.tradeName}</small> : null}
               </Cell>
               <Cell label="Telefone">{c.phone ? formatPhone(c.phone) : '—'}</Cell>
               <Cell label="Em aberto">

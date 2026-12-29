@@ -37,21 +37,11 @@ export type ItemStatus =
   | 'vendido'
   | 'devolvido';
 
-export type ItemCostCategory =
-  | 'pecas'
-  | 'reparo'
-  | 'estetica'
-  | 'transporte'
-  | 'documentacao'
-  | 'servico'
-  | 'importacao'
-  | 'outros';
-
 export interface ItemCost {
   id: UUID;
   userId: UUID;
   itemId: UUID;
-  category: ItemCostCategory;
+  category: string;
   description: string;
   amount: number;
   costDate: string;

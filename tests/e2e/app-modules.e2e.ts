@@ -1,13 +1,14 @@
 import assert from 'assert';
 import { adminClient, anonClient, createTestUser, run, sql, test, TestUser } from './helpers';
 import { createCustomer, mergeProvisionalCustomer, updateCustomer } from '../../src/lib/domain/customers';
-import { createItem, mergeProvisionalItem, resolveItemCost } from '../../src/lib/domain/items';
+import { createItem, mergeProvisionalItem, resolveItemCost, updateItem } from '../../src/lib/domain/items';
+import { changeItemPhotos } from '../../src/lib/domain/item-photos';
 import { buildManualSaleCommand, buildManualTradeCommand } from '../../src/lib/domain/manual-deal-commands';
 import { executeDealCommand } from '../../src/lib/domain/command-executor';
 import { createLoanContract } from '../../src/lib/domain/loans';
 import { todayISO } from '../../src/lib/domain/loan-plan';
 import { applySettlement, renegotiateInstallments, reverseSettlement } from '../../src/lib/domain/financial-operations';
-import { getCustomerDetail, getDashboard, getLoanDetail, listCustomers, listDeals, listOpenDebts, listStock } from '../../src/lib/domain/app-data';
+import { getItemDetail, getCustomerDetail, getDashboard, getLoanDetail, listCustomers, listDeals, listOpenDebts, listStock } from '../../src/lib/domain/app-data';
 import { addDaysISO } from '../../src/lib/format';
 
 let user: TestUser;
@@ -31,7 +32,7 @@ test('fluxo 1: usuário novo tem perfil com telefone; Home → Novo cliente → 
   const profile = await one<{ phone: string; is_active: boolean }>('SELECT phone, is_active FROM profiles WHERE id = $1', [user.id]);
   assert.deepStrictEqual([profile.phone, profile.is_active], ['(83) 98888-7777', true]);
 
-  const created = await createCustomer(user.client, user.id, { name: 'Carlos', phone: '(83) 99999-9999', address: 'Rua A, 10' });
+  const created = await createCustomer(user.client, user.id, { name: 'Carlos', phone: '(83) 99999-9999', street: 'Rua A, 10' });
   assert.ok(created.ok, !created.ok ? created.error : '');
   ids.carlos = created.ok ? created.customer.id : '';
 
@@ -46,14 +47,14 @@ test('fluxo 2: nova mercadoria iPhone com compra 2000 + conserto 200 + frete 50 
   const res = await createItem(
     user.client,
     user.id,
-    { name: 'iPhone 13 128GB Preto', category: 'celular', brand: 'Apple', model: '13', imei: '356938035643809', acquisitionCost: 2000, targetSalePrice: 2900 },
-    [{ category: 'reparo', amount: 200 }, { category: 'transporte', amount: 50 }]
+    { name: 'iPhone 13 128GB Preto', category: 'relogio', identifier: 'JL-1', values: { marca: 'Apple', modelo: '13', bezel: 'sim', resistencia_a_agua: '10' }, acquisitionCost: 2000, targetSalePrice: 2900 },
+    [{ category: 'Conserto', amount: 200 }, { category: 'Frete', amount: 50 }]
   );
   assert.ok(res.ok && res.costsSaved, !res.ok ? res.error : 'custos');
   ids.iphone = res.ok ? res.itemId : '';
 
   const [item] = await listStock(user.client);
-  assert.deepStrictEqual([item.name, item.totalCost, item.targetSalePrice, item.statusLabel, item.imei], ['iPhone 13 128GB Preto', 2250, 2900, 'Disponível', '356938035643809']);
+  assert.deepStrictEqual([item.name, item.totalCost, item.targetSalePrice, item.statusLabel, item.identifier, item.brand, item.values], ['iPhone 13 128GB Preto', 2250, 2900, 'Disponível', 'JL-1', 'Apple', { marca: 'Apple', modelo: '13', bezel: true, resistencia_a_agua: 10 }]);
   const dash = await getDashboard(user.client);
   assert.strictEqual(dash?.emMercadoria, 2250);
 });
@@ -105,7 +106,7 @@ test('troca manual: entreguei Bros (17 mil), recebi XRE (22 mil), paguei 5 mil n
   const paulo = await createCustomer(user.client, user.id, { name: 'Paulo' });
   assert.ok(paulo.ok);
   ids.paulo = paulo.ok ? paulo.customer.id : '';
-  const bros = await createItem(user.client, user.id, { name: 'Honda Bros 2019', category: 'moto', plate: 'ABC1D23', acquisitionCost: 15000 });
+  const bros = await createItem(user.client, user.id, { name: 'Honda Bros 2019', acquisitionCost: 15000 });
   assert.ok(bros.ok);
   ids.bros = bros.ok ? bros.itemId : '';
 
@@ -281,6 +282,7 @@ test('renegociar o empréstimo pela tela mantém histórico; quitar tudo marca o
 
 test('fotos de mercadoria: bucket privado, todo usuário ativo vê, inativo e visitante não', async () => {
   const path = `loja/e2e-${Date.now()}.jpg`;
+  const others = [1, 2, 3].map((i) => path.replace('.jpg', `-${i}.jpg`));
   const jpeg = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
   try {
     assert.ifError((await user.client.storage.from('item-photos').upload(path, jpeg, { contentType: 'image/jpeg' })).error);
@@ -291,10 +293,28 @@ test('fotos de mercadoria: bucket privado, todo usuário ativo vê, inativo e vi
     assert.ok((await inactive.client.storage.from('item-photos').upload(`${path}-x.jpg`, jpeg, { contentType: 'image/jpeg' })).error, 'inativo não envia foto');
     assert.ok((await anonClient().storage.from('item-photos').download(path)).error, 'visitante não lê a foto');
 
-    const item = await createItem(user.client, user.id, { name: 'Notebook com foto', acquisitionCost: 1000, photoPath: path });
+    const item = await createItem(user.client, user.id, { name: 'Notebook com foto', acquisitionCost: 1000, photos: [path] });
     assert.ok(item.ok);
     const listed = (await listStock(user.client)).find((i) => i.name === 'Notebook com foto');
     assert.ok(listed?.photoUrl?.startsWith('http'), 'lista traz URL assinada');
+
+    // Duas pessoas acrescentando ao mesmo tempo: nenhuma imagem se perde
+    const id = item.ok ? item.itemId : '';
+    const both = await Promise.all([changeItemPhotos(user.client, user.id, id, { add: [others[0]] }), changeItemPhotos(colleague.client, colleague.id, id, { add: [others[1]] })]);
+    assert.ok(both.every((r) => r.ok), JSON.stringify(both));
+    const keys = async () => (await getItemDetail(user.client, id))!.images.map((i) => i.key);
+    assert.deepStrictEqual((await keys()).toSorted(), [path, others[0], others[1]].toSorted());
+    assert.ok((await changeItemPhotos(user.client, user.id, id, { cover: others[1] })).ok);
+    assert.strictEqual((await keys())[0], others[1]);
+    assert.ok((await changeItemPhotos(user.client, user.id, id, { remove: others[1] })).ok);
+    assert.ok(!(await keys()).includes(others[1]));
+    assert.ok(!(await changeItemPhotos(user.client, user.id, id, { add: ['clientes/00000000.jpg'] })).ok, 'só arquivo da pasta da loja');
+    assert.ok(!(await changeItemPhotos(inactive.client, inactive.id, id, { add: [others[2]] })).ok, 'inativo não muda imagens');
+    assert.ok((await user.client.from('items').update({ extra_photos: Array(12).fill(path) }).eq('id', id)).error, 'banco limita a quantidade');
+    // Editar os dados não mexe nas imagens
+    const before = await keys();
+    assert.ok((await updateItem(user.client, user.id, id, { name: 'Notebook com foto', acquisitionCost: 1100 })).ok);
+    assert.deepStrictEqual(await keys(), before);
   } finally {
     await adminClient().storage.from('item-photos').remove([path]);
   }

@@ -10,7 +10,8 @@ import { buildCustomerTimeline, debtLabel, installmentState, itemStatusView, tim
 import { isBannedUserError, isInvalidSessionError } from '../../src/lib/auth/invalid-session';
 import { guardRedirect, isPublicPath, safeNextPath } from '../../src/lib/auth/redirects';
 import { validateCustomerInput } from '../../src/lib/domain/customers';
-import { validateCost, validateItemInput, itemTotalCost } from '../../src/lib/domain/items';
+import { validateCost, saleMargin, validateItemInput, itemTotalCost } from '../../src/lib/domain/items';
+import { applyPhotoChange, checkPhotos, photoColumns, photoPaths } from '../../src/lib/domain/item-photos';
 
 const tests: Array<[string, () => void | Promise<void>]> = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -244,17 +245,36 @@ test('cliente: só nome obrigatório; CPF/CNPJ e telefone conferidos', () => {
   assert.strictEqual(validateCustomerInput({ name: 'Carlos', phone: '123' }).ok, false);
 });
 
-test('mercadoria: nome e valor de compra obrigatórios; IMEI/ano validados; custo total = compra + custos', () => {
+test('imagens da mercadoria: a primeira é a principal, ordem mantida, caminho e quantidade conferidos', () => {
+  assert.deepStrictEqual(photoPaths({ photo_url: null }), []);
+  assert.deepStrictEqual(photoPaths({ photo_url: 'a', extra_photos: ['b'] }), ['a', 'b']);
+  assert.deepStrictEqual(photoColumns([]), { photo_url: null, extra_photos: [] });
+  assert.deepStrictEqual(applyPhotoChange(['a', 'b'], { add: ['c', 'a'] }), ['a', 'b', 'c']);
+  assert.deepStrictEqual(applyPhotoChange(['a', 'b', 'c'], { cover: 'c' }), ['c', 'a', 'b']);
+  assert.deepStrictEqual(photoColumns(applyPhotoChange(['a', 'b'], { remove: 'a' })), { photo_url: 'b', extra_photos: [] }, 'removida a principal, a próxima assume');
+  assert.deepStrictEqual(applyPhotoChange(['a'], { cover: 'x' }), ['a']);
+  const path = (i: number) => `loja/00000000-0000-0000-0000-0000000000${10 + i}.jpg`;
+  assert.strictEqual(checkPhotos([path(1)]), null);
+  for (const bad of ['x', [''], ['clientes/00000000.jpg'], ['loja/../segredo.jpg'], Array.from({ length: 13 }, (_, i) => path(i))]) assert.ok(checkPhotos(bad), String(bad).slice(0, 40));
+});
+
+test('mercadoria: nome e valor de compra obrigatórios; campos do tipo validados; custo total = compra + custos', () => {
   assert.ok(validateItemInput({ name: 'iPhone 13', acquisitionCost: 2000 }).ok);
   assert.strictEqual(validateItemInput({ name: '', acquisitionCost: 2000 }).ok, false);
   assert.strictEqual(validateItemInput({ name: 'X', acquisitionCost: NaN }).ok, false);
-  assert.strictEqual(validateItemInput({ name: 'X', acquisitionCost: 1, imei: '123' }).ok, false);
-  assert.strictEqual(validateItemInput({ name: 'X', acquisitionCost: 1, modelYear: 1800 }).ok, false);
-  const plate = validateItemInput({ name: 'XRE', acquisitionCost: 1, plate: 'abc1d23' });
-  assert.ok(plate.ok && plate.data.plate === 'ABC1D23');
-  assert.ok(validateCost({ category: 'reparo', amount: 200 }).ok);
-  assert.strictEqual(validateCost({ category: 'inventada', amount: 200 }).ok, false);
-  assert.strictEqual(validateCost({ category: 'transporte', amount: 0 }).ok, false);
+  const year = [{ key: 'ano', label: 'Ano', kind: 'numero' as const, decimals: 0, digits: 4 }];
+  assert.strictEqual(validateItemInput({ name: 'X', acquisitionCost: 1, values: { ano: '20190' } }, year).ok, false);
+  const typed = validateItemInput({ name: 'X', acquisitionCost: 1, values: { ano: '2019' } }, year);
+  assert.ok(typed.ok && typed.data.attributes?.ano === 2019);
+  const untyped = validateItemInput({ name: 'X', acquisitionCost: 1, values: { marca: ' Seiko ' } });
+  assert.ok(untyped.ok && untyped.data.brand === 'Seiko');
+  const costTypes = ['Conserto', 'Troca de bateria'];
+  assert.deepStrictEqual(validateCost({ category: 'Troca de bateria', amount: 200 }, costTypes), { ok: true, data: { category: 'Troca de bateria', description: 'Troca de bateria', amount: 200 } });
+  for (const bad of [{ category: 'Frete', amount: 200 }, { category: '', amount: 200 }, { category: 'Conserto', amount: 0 }]) assert.strictEqual(validateCost(bad, costTypes).ok, false);
+  assert.strictEqual(validateCost({ category: 'Conserto', amount: 200 }, []).ok, false);
+  assert.deepStrictEqual(saleMargin(2300, 1100), { value: 1200, percent: 52.2 });
+  assert.deepStrictEqual(saleMargin(900, 1000.5), { value: -100.5, percent: -11.2 });
+  assert.deepStrictEqual(saleMargin(0, 10), { value: -10, percent: null });
   assert.strictEqual(itemTotalCost(2000, [{ amount: 200 }, { amount: 50 }]), 2250);
 });
 

@@ -16,7 +16,6 @@ import Item from './item';
 import NewItem from './new-item';
 import Purchase from './purchase';
 import NewPurchase from './new-purchase';
-import EditPurchase from './edit-purchase';
 import Loan from './loan';
 import NewLoan from './new-loan';
 import Sale from './sale';
@@ -34,9 +33,9 @@ export async function loadSheet(href: string) {
     case 'estoque':
       return id === 'novo' ? NewItem(props) : Item(props);
     case 'clientes':
-      return id === 'novo' ? NewCustomer(props) : Customer({ ...props, confirm: query.confirmar === '1', edit: !!edit });
+      return id === 'novo' ? NewCustomer(props) : Customer({ ...props, confirm: query.confirmar === '1' });
     case 'compras':
-      return id === 'nova' ? NewPurchase() : edit ? EditPurchase(props) : Purchase(props);
+      return id === 'nova' ? NewPurchase() : Purchase(props);
     case 'emprestimos':
       return id === 'novo' ? NewLoan(props) : Loan(props);
     case 'vendas':

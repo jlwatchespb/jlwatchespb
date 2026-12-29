@@ -1,14 +1,50 @@
 import type { Metadata } from 'next';
 import { Records, RecordLink, Cell } from '@/components/ui/records';
+import { ExpandableRow } from '@/components/ui/expandable-row';
 import { Plus } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
-import { listPurchases, purchaseItemName, purchaseStatusView, purchaseTotals } from '@/lib/domain/purchases';
+import { lineCost, listPurchases, purchaseItemName, type Purchase, purchaseStatusView, purchaseTotals } from '@/lib/domain/purchases';
 import { todayISO } from '@/lib/domain/loan-plan';
+import { toCents, toReais } from '@/lib/finance/money';
 import { formatBRL, formatDate } from '@/lib/format';
 import { Badge, EmptyState, PageHeader } from '@/components/ui/layout';
 import { ButtonLink } from '@/components/ui/button';
 
 export const metadata: Metadata = { title: 'Compras' };
+
+const COLUMNS = ['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Situação'];
+
+function PurchaseGoods({ purchase }: { purchase: Purchase }) {
+  return (
+    <ul aria-label={`Mercadorias do pedido ${purchase.number}`} className="divide-y divide-white/10">
+      {purchase.items.map((item) => {
+        const cost = lineCost(item, purchase.exchangeRate);
+        const values = [
+          ['Quantidade', item.quantity],
+          ['Custo de cada', formatBRL(cost.total)],
+          ['Custo total', formatBRL(toReais(toCents(cost.total) * item.quantity))],
+          ['Venda de cada', item.targetSalePrice === null ? '—' : formatBRL(item.targetSalePrice)],
+        ];
+        return (
+          <li key={item.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">
+            <div className="min-w-0 flex-[1_1_14rem]">
+              <p className="font-semibold text-white">{purchaseItemName(item)}</p>
+              <small>{[item.typeName, item.color].filter(Boolean).join(' · ')}</small>
+            </div>
+            <dl className="grid flex-[2_1_17rem] grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+              {values.map(([name, value]) => (
+                <div key={name}>
+                  <dt className="text-[0.8125rem] text-slate-400">{name}</dt>
+                  <dd className="tabular text-white">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export default async function PurchasesPage() {
   const { supabase } = await requireSession();
@@ -36,16 +72,24 @@ export default async function PurchasesPage() {
           <ButtonLink href="/app/compras/nova">Registrar compra</ButtonLink>
         </EmptyState>
       ) : (
-        <Records label="Lista de compras" columns={['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Situação']}>
+        <Records label="Lista de compras" columns={COLUMNS}>
           {purchases.map((p) => {
             const view = purchaseStatusView(p.status);
             const late = !p.stockedAt && !['cancelada', 'concluida'].includes(p.status) && !!p.expectedOn && p.expectedOn < today;
             return (
-              <tr key={p.id}>
-                <Cell label="Pedido">
-                  <RecordLink href={`/app/compras/${p.id}`}>Pedido {p.number}</RecordLink>
-                  <small className="line-clamp-1">{p.items.map(purchaseItemName).join(', ')}</small>
-                </Cell>
+              <ExpandableRow
+                key={p.id}
+                label="Pedido"
+                title={
+                  <>
+                    <RecordLink href={`/app/compras/${p.id}`}>Pedido {p.number}</RecordLink>
+                    <small className="line-clamp-1">{p.items.map(purchaseItemName).join(', ')}</small>
+                  </>
+                }
+                toggleLabel={`Mercadorias do pedido ${p.number}`}
+                columns={COLUMNS.length}
+                details={<PurchaseGoods purchase={p} />}
+              >
                 <Cell label="Data">{formatDate(p.orderedOn)}</Cell>
                 <Cell label="Origem">{[p.originCountry, p.origin].filter(Boolean).join(' · ')}</Cell>
                 <Cell label="Unidades">{p.totals.units}</Cell>
@@ -62,7 +106,7 @@ export default async function PurchasesPage() {
                 <Cell label="Situação">
                   <Badge tone={view.tone}>{p.stockedAt ? 'No estoque' : view.label}</Badge>
                 </Cell>
-              </tr>
+              </ExpandableRow>
             );
           })}
         </Records>
