@@ -1184,7 +1184,7 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   assert.equal(await page.getByLabel('Método de envio').inputValue(), 'Correios');
   assert.strictEqual(await page.getByRole('button', { name: 'Voltar à ficha anterior' }).count(), 0);
 
-  await page.getByRole('radio', { name: 'Concluído' }).click();
+  await choose(page, 'Status do pedido', 'Concluído');
   await page.getByRole('button', { name: 'Dar entrada no estoque' }).waitFor();
   await page.getByLabel('Observações').fill('x');
   assert.equal(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'com alteração por salvar, a entrada espera');

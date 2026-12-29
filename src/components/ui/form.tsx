@@ -338,7 +338,7 @@ export function Choice<T extends string>({
   label: string;
   value: T | null;
   onChange: (value: T) => void;
-  options: Array<{ value: T; label: string; description?: string; /** Cor da bolinha ao lado do nome. */ swatch?: string }>;
+  options: Array<{ value: T; label: string; description?: string; }>;
   columns?: 1 | 2 | 3 | 4;
 }) {
   const id = useId();
@@ -360,10 +360,7 @@ export function Choice<T extends string>({
                 selected ? 'border-emerald-400 bg-emerald-500/15 text-white' : 'border-white/10 bg-white/3 text-slate-300 hover:bg-white/6'
               }`}
             >
-              <span className="block font-semibold">
-                {o.swatch ? <span aria-hidden className="mr-2 inline-block size-2.5 rounded-full" style={{ background: o.swatch }} /> : null}
-                {o.label}
-              </span>
+              <span className="block font-semibold">{o.label}</span>
               {o.description ? <span className="block text-sm text-slate-400">{o.description}</span> : null}
             </button>
           );

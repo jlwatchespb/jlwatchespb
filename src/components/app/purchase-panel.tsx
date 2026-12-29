@@ -8,7 +8,7 @@ import type { PurchaseStatus } from '@/lib/domain/purchase-statuses';
 import { formatBRL } from '@/lib/format';
 import { Alert, Card } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
-import { Choice } from '@/components/ui/form';
+import { SelectField } from '@/components/ui/form';
 
 const OFFLINE = 'Sem conexão. Atualize a tela e confira antes de tentar de novo.';
 
@@ -47,7 +47,7 @@ export function PurchasePanel({ id, status, statuses, units, cost, withoutTax, n
 
   return (
     <div aria-busy={pending} className="space-y-4">
-      <Choice
+      <SelectField
         label="Status do pedido"
         value={status}
         onChange={(next) => {
