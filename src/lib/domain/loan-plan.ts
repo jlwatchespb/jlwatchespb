@@ -1,6 +1,6 @@
 // src/lib/domain/loan-plan.ts
 // Plano do empréstimo (termos + grade de parcelas) sem banco e sem servidor: usado na prévia da tela,
-// na voz e na gravação — a conta mostrada ao usuário é exatamente a que vai para o banco.
+// na gravação — a conta mostrada ao usuário é exatamente a que vai para o banco.
 
 import {
   buildLoanSchedule,

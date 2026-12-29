@@ -1,6 +1,7 @@
 'use client';
 // Passo a passo simples: uma pergunta por tela, botões grandes no fim (perto do polegar).
 import { useEffect, useRef, type ReactNode } from 'react';
+import { DialogFooter } from '@/components/ui/responsive-dialog';
 import { CheckCircle2 } from 'lucide-react';
 import { addDaysISO, formatBRL, formatDate, parseMoneyInput } from '@/lib/format';
 import { checkInstallmentPlan } from '@/lib/domain/manual-plan';
@@ -10,6 +11,7 @@ import { DateField, MoneyField, TextField } from '@/components/ui/form';
 
 export function WizardStep({
   step,
+  summary,
   total,
   title,
   children,
@@ -20,6 +22,7 @@ export function WizardStep({
   loading,
 }: {
   step: number;
+  summary?: ReactNode;
   total: number;
   title: string;
   children: ReactNode;
@@ -36,38 +39,46 @@ export function WizardStep({
   }, [step]);
 
   return (
-    <section aria-labelledby={`step-${step}`} className="space-y-5">
-      <div>
-        <div className="mb-2 flex gap-1.5" aria-hidden>
-          {Array.from({ length: total }, (_, i) => (
-            <span key={i} className={`h-1.5 flex-1 rounded-full ${i < step ? 'bg-emerald-400' : 'bg-white/10'}`} />
-          ))}
+    <div className={summary ? 'md:grid md:grid-cols-[2fr_1fr] md:items-start md:gap-6' : ''}>
+      <section aria-labelledby={`step-${step}`} className="space-y-5">
+        <div>
+          <div className="mb-2 flex gap-1.5" aria-hidden>
+            {Array.from({ length: total }, (_, i) => (
+              <span key={i} className={`h-1.5 flex-1 rounded-full ${i < step ? 'bg-emerald-400' : 'bg-white/10'}`} />
+            ))}
+          </div>
+          <p className="text-sm text-slate-400">
+            Passo {step} de {total}
+          </p>
+          <h2 id={`step-${step}`} ref={headingRef} tabIndex={-1} className="mt-1 text-2xl font-bold text-white outline-none">
+            {title}
+          </h2>
         </div>
-        <p className="text-sm text-slate-400">
-          Passo {step} de {total}
-        </p>
-        <h2 id={`step-${step}`} ref={headingRef} tabIndex={-1} className="mt-1 text-2xl font-bold text-white outline-none">
-          {title}
-        </h2>
-      </div>
-      {children}
-      {onNext || onBack ? (
-        <div className="grid grid-cols-[auto_1fr] gap-2 pt-2">
-          {onBack ? (
-            <Button variant="ghost" size="lg" onClick={onBack}>
-              Voltar
-            </Button>
-          ) : (
-            <span />
-          )}
-          {onNext ? (
-            <Button size="lg" onClick={onNext} disabled={nextDisabled} loading={loading}>
-              {nextLabel}
-            </Button>
-          ) : null}
+        {children}
+        {onNext || onBack ? (
+          <DialogFooter cancel={false}>
+            {onBack ? (
+              <Button variant="ghost" size="lg" onClick={onBack}>
+                Voltar
+              </Button>
+            ) : (
+              <span />
+            )}
+            {onNext ? (
+              <Button size="lg" onClick={onNext} disabled={nextDisabled} loading={loading}>
+                {loading ? 'Salvando…' : nextLabel}
+              </Button>
+            ) : null}
+          </DialogFooter>
+        ) : null}
+      </section>
+      {summary && (
+        <div className="sticky top-0 hidden space-y-2 rounded-2xl border border-white/10 bg-white/5 p-5 md:block">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Resumo</h3>
+          {summary}
         </div>
-      ) : null}
-    </section>
+      )}
+    </div>
   );
 }
 
@@ -121,7 +132,10 @@ export function InstallmentPlanner({
         onChange={(e) => onChange({ ...draft, firstDueDate: e.target.value })}
         hint={draft.firstDueDate ? `As próximas vencem todo dia ${Number(draft.firstDueDate.slice(8, 10))}` : undefined}
       />
-      <p role="status" className={`tabular rounded-xl px-3 py-2 text-base ${check.ok ? 'bg-emerald-500/10 text-emerald-200' : 'bg-rose-500/10 text-rose-200'}`}>
+      <p
+        role="status"
+        className={`tabular rounded-xl px-3 py-2 text-base ${check.ok ? 'bg-emerald-500/10 text-emerald-200' : 'bg-rose-500/10 text-rose-200'}`}
+      >
         {check.ok ? '✓ ' : ''}
         {check.message}
       </p>
@@ -130,7 +144,15 @@ export function InstallmentPlanner({
 }
 
 /** Tela final: o que foi feito e para onde ir (Home, cliente, repetir). */
-export function DoneScreen({ title, lines, actions }: { title: string; lines: string[]; actions: Array<{ href: string; label: string; primary?: boolean }> }) {
+export function DoneScreen({
+  title,
+  lines,
+  actions,
+}: {
+  title: string;
+  lines: string[];
+  actions: Array<{ href: string; label: string; primary?: boolean }>;
+}) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     ref.current?.focus();

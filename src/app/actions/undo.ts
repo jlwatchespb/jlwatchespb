@@ -7,7 +7,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
-import { reverseAndDescribe } from '@/lib/ai/orchestrator';
+import { reverseAndDescribe } from '@/lib/domain/reverse';
 import { rescheduleInstallment } from '@/lib/domain/financial-operations';
 
 const UNDOABLE = ['REGISTER_PAYMENT', 'REGISTER_ADJUSTMENT', 'UPDATE_DUE_DATE', 'EXECUTE_DEAL_TRANSACTION_ATOMIC', 'RENEGOTIATE_INSTALLMENTS', 'REVERSE_SETTLEMENT'];
@@ -35,7 +35,7 @@ export async function undoLastAction(): Promise<{ success: boolean; message: str
         if (lastLog.entity_name !== 'settlements') {
           return { success: false, message: 'Esse lançamento é antigo e precisa ser corrigido manualmente.' };
         }
-        const outcome = await reverseAndDescribe(supabase, lastLog.entity_id, undefined, 'Desfazer última ação', 'manual');
+        const outcome = await reverseAndDescribe(supabase, lastLog.entity_id, undefined, 'Desfazer última ação');
         return { success: outcome.success, message: outcome.humanResponse };
       }
       case 'UPDATE_DUE_DATE': {

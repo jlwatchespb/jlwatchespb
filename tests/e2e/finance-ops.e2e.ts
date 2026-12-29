@@ -1,30 +1,13 @@
-// tests/e2e/finance-ops.e2e.ts
-// Estorno financeiro, renegociação e equivalência manual = voz contra o Supabase real,
-// pelo mesmo pipeline de produção (runVoicePipeline) e pelo mesmo executor das ações manuais.
-// E2E_INTERPRETER=llm | rules | auto (padrão: LLM se houver chave).
-
 import assert from 'assert';
-import { createTestUser, run, seedItem, sql, test, TestUser } from './helpers';
-import { runVoicePipeline, VoiceProcessResult } from '../../src/lib/ai/orchestrator';
-import { interpretVoiceCommandWithLLM, InterpretMode } from '../../src/lib/ai/interpret';
-import { isLLMConfigured } from '../../src/lib/ai/provider';
-import { reverseSettlement } from '../../src/lib/domain/financial-operations';
-import { LLMProviderError } from '../../src/lib/ai/provider';
+import { createTestUser, run, seedCustomer, seedItem, sql, test, TestUser } from './helpers';
+import { reverseAndDescribe } from '../../src/lib/domain/reverse';
+import { applySettlement, renegotiateInstallments, reverseSettlement } from '../../src/lib/domain/financial-operations';
 import { executeDealCommand } from '../../src/lib/domain/command-executor';
 import { buildManualTradeCommand } from '../../src/lib/domain/manual-deal-commands';
-
-const requested = (process.env.E2E_INTERPRETER || 'auto').toLowerCase();
-const mode: InterpretMode = requested === 'rules' ? 'rules_only' : requested === 'llm' ? 'llm_required' : 'auto';
-const label = mode === 'rules_only' || !isLLMConfigured() ? 'parser determinístico' : 'LLM real';
 
 let user: TestUser;
 const ids: Record<string, string> = {};
 
-async function say(text: string): Promise<VoiceProcessResult> {
-  const res = await runVoicePipeline(text, { supabase: user.client, userId: user.id, interpret: (t, ctx) => interpretVoiceCommandWithLLM(t, ctx, { mode }) });
-  console.log(`      > "${text}"\n      < [${res.assistant.status}] ${res.humanResponse}`);
-  return res;
-}
 
 type Inst = { id: string; installment_number: number; original_value: number; paid_value: number; adjusted_value: number; renegotiated_value: number; balance: number; status: string; due_date: string; renegotiation_id: string | null };
 const installments = () =>
@@ -38,26 +21,33 @@ const receivable = async () => (await sql<{ balance: number; paid: number; adjus
   [ids.receivable]
 ))[0];
 
-test(`setup + negócio canônico por voz (interpretador: ${label})`, async () => {
+test('troca com entrada e quatro parcelas', async () => {
   user = await createTestUser('finops');
   ids.xre = await seedItem(user, 'Honda XRE 300', 20000);
   ids.lander = await seedItem(user, 'Yamaha Lander 250', 18000);
-  const res = await say('Passei minha XRE pro Carlos por 26. Peguei a Bros dele por 15, ele mandou três no Pix e os outros oito ficaram em quatro de dois todo dia 15.');
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
-  assert.strictEqual(res.assistant.status === 'executed' && res.assistant.undoAvailable, false, 'negócio ainda não tem desfazer automático');
+  const built = buildManualTradeCommand({
+    customerId: await seedCustomer(user, 'Carlos'), itemOutId: ids.xre, itemIn: { name: 'Bros', evaluatedValue: 15000 },
+    tradeBalance: 11000, direction: 'received', immediateCash: 3000, immediatePaymentMethod: 'pix',
+    installments: { count: 4, value: 2000, dueDay: 15 },
+  });
+  assert.ok(built.ok);
+  const res = await executeDealCommand(built.command, { supabase: user.client, userId: user.id, source: 'MANUAL_WEB' });
+  assert.ok(res.success, res.humanSummary);
   ids.deal = res.dealId!;
   ids.receivable = (await sql<{ id: string; customer_id: string }>('SELECT id, customer_id FROM receivables WHERE deal_id = $1', [ids.deal]))[0].id;
   ids.carlos = (await sql<{ customer_id: string }>('SELECT customer_id FROM receivables WHERE id = $1', [ids.receivable]))[0].customer_id;
 });
 
-test('pagamento devolve operationId e desfazer por voz estorna sem apagar histórico', async () => {
-  const pay = await say('Ele mandou 500 daquela primeira.');
-  assert.strictEqual(pay.assistant.status, 'executed');
-  assert.ok(pay.assistant.status === 'executed' && pay.assistant.undoAvailable && pay.assistant.operationId, 'pagamento tem desfazer');
-  ids.payment1 = (pay.assistant as { operationId: string }).operationId;
+async function payFirst() {
+  const pay = await applySettlement(user.client, { kind: 'payment', installmentId: (await installments())[0].id, receivableId: ids.receivable, amount: 500, source: 'manual', paymentMethod: 'pix' });
+  assert.ok(pay.success && pay.settlementId, pay.error);
+  return pay.settlementId;
+}
 
-  const undo = await say('Desfaz aquele pagamento de 500 do Carlos.');
-  assert.strictEqual(undo.assistant.status, 'executed', undo.humanResponse);
+test('pagamento e estorno preservam o histórico', async () => {
+  ids.payment1 = await payFirst();
+  const undo = await reverseAndDescribe(user.client, ids.payment1, 'Carlos', 'Desfazer');
+  assert.ok(undo.success);
   assert.match(undo.humanResponse, /Desfiz o pagamento de R\$ 500/);
 
   const [p1] = await installments();
@@ -90,13 +80,13 @@ test('estornar de novo é idempotente e estornar o estorno é bloqueado', async 
 });
 
 test('abatimento e estorno do abatimento (sem caixa)', async () => {
-  const adj = await say('Abate mil porque ele ficou com meu som.');
-  assert.strictEqual(adj.assistant.status, 'executed', adj.humanResponse);
+  const adj = await applySettlement(user.client, { kind: 'adjustment', receivableId: ids.receivable, amount: 1000, adjustmentType: 'discount', reason: 'Desconto', source: 'manual' });
+  assert.ok(adj.success && adj.settlementId, adj.error);
   assert.strictEqual((await receivable()).balance, 7000);
 
   const cashBefore = (await sql<{ n: number }>('SELECT count(*)::int AS n FROM cash_movements WHERE user_id = $1', [user.id]))[0].n;
-  const undo = await say('Estorna o abatimento de mil do Carlos.');
-  assert.strictEqual(undo.assistant.status, 'executed', undo.humanResponse);
+  const undo = await reverseSettlement(user.client, { settlementId: adj.settlementId, source: 'manual' });
+  assert.ok(undo.success);
   const rec = await receivable();
   assert.strictEqual(rec.balance, 8000);
   assert.strictEqual(rec.adjusted, 0);
@@ -106,20 +96,16 @@ test('abatimento e estorno do abatimento (sem caixa)', async () => {
 
 test('renegociação que não fecha pergunta e não altera nada', async () => {
   await sql(`UPDATE installments SET due_date = CURRENT_DATE - (10 * installment_number), status = 'overdue' WHERE receivable_id = $1 AND installment_number IN (1, 2)`, [ids.receivable]);
-  const pay = await say('O Carlos pagou 500 da primeira.');
-  assert.strictEqual(pay.assistant.status, 'executed', pay.humanResponse);
-  ids.payment2 = (pay.assistant as { operationId: string }).operationId;
-
+  ids.payment2 = await payFirst();
   const before = await installments();
-  const res = await say('Junta as duas atrasadas do Carlos e faz quatro de 500 todo dia 10.');
-  assert.strictEqual(res.assistant.status, 'needs_input', res.humanResponse);
-  assert.match(res.humanResponse, /somam R\$ 3\.500/);
+  const res = await renegotiateInstallments(user.client, { receivableId: ids.receivable, installmentIds: before.slice(0,2).map((i) => i.id), newCount: 4, newInstallmentAmount: 500, dueDay: 10, source: 'manual' });
+  assert.ok(!res.success);
   assert.deepStrictEqual(await installments(), before, 'nada muda quando a conta não fecha');
 });
 
 test('renegociação 2 parcelas atrasadas → 7 de 500 todo dia 10, histórico preservado', async () => {
-  const res = await say('Junta as duas atrasadas do Carlos e faz sete de 500 todo dia 10.');
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
+  const res = await renegotiateInstallments(user.client, { receivableId: ids.receivable, installmentIds: (await installments()).slice(0,2).map((i) => i.id), newCount: 7, newInstallmentAmount: 500, dueDay: 10, source: 'manual' });
+  assert.ok(res.success, res.error);
 
   const all = await installments();
   const old = all.filter((i) => i.installment_number <= 2);
@@ -153,36 +139,14 @@ test('pagamento em parcela já renegociada não pode ser estornado (nada muda)',
 });
 
 test('pagamento depois da renegociação cai nas parcelas novas', async () => {
-  const res = await say('O Carlos pagou 500.');
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
+  const res = await applySettlement(user.client, { kind: 'payment', receivableId: ids.receivable, amount: 500, paymentMethod: 'pix', source: 'manual' });
+  assert.ok(res.success, res.error);
   const fresh = (await installments()).filter((i) => i.renegotiation_id);
   assert.strictEqual(fresh[0].paid_value, 500, 'primeira parcela nova (vencimento mais próximo)');
   assert.strictEqual((await receivable()).balance, 7000);
 });
 
-test('LLM indisponível: fallback lê de volta e só grava com "sim"; "não" descarta', async () => {
-  const down = async () => { throw new LLMProviderError('timeout', 'teste'); };
-  const sayDown = (text: string) =>
-    runVoicePipeline(text, { supabase: user.client, userId: user.id, interpret: (t, ctx) => interpretVoiceCommandWithLLM(t, ctx, { llm: down }) });
-  const before = (await receivable()).balance;
-
-  const ask = await sayDown('O Carlos pagou 200 no pix.');
-  assert.strictEqual(ask.assistant.status, 'needs_input');
-  assert.match(ask.humanResponse, /^Entendi: recebimento de R\$ 200 do Carlos no Pix\. Confirma\?$/);
-  assert.strictEqual((await receivable()).balance, before, 'nada gravado antes de confirmar');
-
-  const yes = await sayDown('sim');
-  assert.strictEqual(yes.assistant.status, 'executed', yes.humanResponse);
-  assert.strictEqual((await receivable()).balance, before - 200);
-
-  await sayDown('O Carlos pagou 100 no pix.');
-  const no = await sayDown('não, tá errado');
-  assert.strictEqual(no.assistant.status, 'needs_input');
-  assert.match(no.humanResponse, /não lancei nada/);
-  assert.strictEqual((await receivable()).balance, before - 200);
-});
-
-test('manual = voz: a mesma troca pelo formulário produz a mesma estrutura financeira', async () => {
+test('a mesma troca pelo formulário produz a mesma estrutura financeira', async () => {
   const built = buildManualTradeCommand({
     customerId: ids.carlos, itemOutId: ids.lander, itemIn: { name: 'Bros', evaluatedValue: 15000 }, tradeBalance: 11000,
     direction: 'received', immediateCash: 3000, immediatePaymentMethod: 'pix', installments: { count: 4, value: 2000, dueDay: 15 },
@@ -202,13 +166,13 @@ test('manual = voz: a mesma troca pelo formulário produz a mesma estrutura fina
     const audit = await sql(`SELECT action_type FROM audit_log WHERE entity_id = $1`, [dealId]);
     return { deal, items, cash, rec, inst, audit };
   };
-  const voice = await shape(ids.deal);
+  const original = await shape(ids.deal);
   const manual = await shape(res.dealId!);
-  assert.deepStrictEqual(manual, voice);
+  assert.deepStrictEqual(manual, original);
   const due = await sql<{ due_date: string }>(`SELECT i.due_date::text FROM installments i JOIN receivables r ON r.id = i.receivable_id WHERE r.deal_id = $1`, [res.dealId]);
   assert.ok(due.every((d) => d.due_date.endsWith('-15')), 'mesmo dia de vencimento');
   const [src] = await sql<{ source: string }>('SELECT source FROM deals WHERE id = $1', [res.dealId]);
   assert.strictEqual(src.source, 'manual');
 });
 
-run('E2E: ESTORNO, RENEGOCIAÇÃO E MANUAL = VOZ');
+run('E2E: ESTORNO, RENEGOCIAÇÃO E TROCA MANUAL');

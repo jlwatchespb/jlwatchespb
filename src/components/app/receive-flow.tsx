@@ -3,7 +3,7 @@
 // Uma dívida só é escolhida sozinha quando o cliente tem exatamente uma; com mais de uma, o usuário escolhe.
 // Pagamento parcial é normal: a parcela fica "pago em parte" com o que falta.
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog } from '@/components/ui/responsive-dialog';
 import { RotateCcw } from 'lucide-react';
 import { receivePaymentAction, undoSettlementAction } from '@/app/actions/payments';
 import type { CustomerOption, DebtView } from '@/lib/domain/app-data';
@@ -32,7 +32,7 @@ export function ReceiveFlow({
   initialDebtId?: string;
   today: string;
 }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const preselected = debts.find((d) => d.receivableId === initialDebtId) ?? (debts.length === 1 ? debts[0] : null);
   const [debt, setDebt] = useState<DebtView | null>(preselected);
   const [target, setTarget] = useState<string>(preselected?.nextInstallment?.id ?? OLDEST);
@@ -54,7 +54,7 @@ export function ReceiveFlow({
     }
     return (
       <WizardStep step={1} total={3} title="Quem pagou?">
-        <CustomerPicker customers={owing} selectedId={null} allowCreate={false} onSelect={(c) => router.push(`/app/receber?cliente=${c.id}`)} />
+        <CustomerPicker customers={owing} selectedId={null} allowCreate={false} onSelect={(c) => dialog.navigate(`/app/receber?cliente=${c.id}`, true)} />
       </WizardStep>
     );
   }
@@ -72,7 +72,7 @@ export function ReceiveFlow({
               startTransition(async () => {
                 const res = await undoSettlementAction(result.settlementId);
                 setUndone(res.message);
-                router.refresh();
+                dialog.clean(); dialog.refresh();
               })
             }
           >
@@ -106,7 +106,7 @@ export function ReceiveFlow({
 
   if (!debt) {
     return (
-      <WizardStep step={2} total={3} title={`${customer.name} possui:`} onBack={() => router.push('/app/receber')}>
+      <WizardStep step={2} total={3} title={`${customer.name} possui:`} onBack={() => dialog.navigate('/app/receber', true)}>
         <p className="text-base text-slate-400">Qual dívida ele está pagando?</p>
         <ul className="space-y-2">
           {debts.map((d) => (
@@ -158,7 +158,7 @@ export function ReceiveFlow({
         return;
       }
       setResult({ settlementId: res.settlementId, message: res.message });
-      router.refresh();
+      dialog.clean(); dialog.refresh();
     });
   };
 
@@ -167,7 +167,7 @@ export function ReceiveFlow({
       step={3}
       total={3}
       title="Quanto ele pagou?"
-      onBack={debts.length > 1 ? () => setDebt(null) : () => router.push('/app/receber')}
+      onBack={debts.length > 1 ? () => setDebt(null) : () => dialog.navigate('/app/receber', true)}
       onNext={save}
       nextLabel="Salvar pagamento"
       nextDisabled={!!problem}

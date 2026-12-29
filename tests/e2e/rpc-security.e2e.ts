@@ -14,7 +14,7 @@ function dealPayload(customerId: string, itemIds: string[], total: number) {
     deal_type: 'venda',
     total_value: total,
     recognized_profit: 0,
-    source: 'voice',
+    source: 'manual',
     items_out: itemIds.map((id) => ({ item_id: id, evaluated_value: total / itemIds.length })),
     items_in: [],
     cash_movements: [{ direction: 'IN', amount: total, payment_method: 'pix' }],

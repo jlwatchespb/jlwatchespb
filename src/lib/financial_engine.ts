@@ -1,5 +1,5 @@
 // src/lib/financial_engine.ts
-// Motor Financeiro Determinístico do SaaS Voice-First
+// Motor Financeiro Determinístico da loja
 // Cálculos puros e livres de alucinação para precisão contábil das negociações
 
 import {

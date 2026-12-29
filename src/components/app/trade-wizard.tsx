@@ -1,5 +1,6 @@
 'use client';
-// Nova troca manual → createTradeAction → mesmo DealCommand da voz (itemOut, itemIn, cashIn/cashOut,
+import { useDialog } from '@/components/ui/responsive-dialog';
+// Nova troca manual → createTradeAction → DealCommand (itemOut, itemIn, cashIn/cashOut,
 // dívida da volta). A mercadoria recebida entra no estoque pelo valor negociado (regra do domínio).
 import { useState } from 'react';
 import { createTradeAction } from '@/app/actions/deals';
@@ -19,6 +20,7 @@ const TOTAL_STEPS = 5;
 
 export function TradeWizard({ customers, items, types, today, initialCustomerId }: { customers: CustomerOption[]; items: ItemOption[]; types: ItemType[]; today: string; initialCustomerId?: string }) {
   const initialCustomer = customers.find((c) => c.id === initialCustomerId) ?? null;
+  const dialog = useDialog();
   const [step, setStep] = useState(initialCustomer ? 2 : 1);
   const [customer, setCustomer] = useState<CustomerOption | null>(initialCustomer);
   const [itemOut, setItemOut] = useState<ItemOption | null>(null);
@@ -77,6 +79,8 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
       setError(res.error ?? 'Não consegui salvar a troca. Nada foi gravado.');
       return;
     }
+    dialog.clean();
+    dialog.refresh();
     setDone(true);
   };
 
@@ -99,9 +103,17 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
     );
   }
 
+  const summary = <>
+    <p>{customer?.name ?? 'Escolha o cliente'}</p>
+    <p>{itemOut?.name ?? 'Escolha a mercadoria'}</p>
+    <p>{formatBRL(outCents / 100)}</p>
+    {inName && <p>{inName} · {formatBRL(inCents / 100)}</p>}
+    <p>Diferença de {formatBRL(diff.balanceCents / 100)}</p>
+  </>;
+
   if (step === 1) {
     return (
-      <WizardStep step={1} total={TOTAL_STEPS} title="Com quem foi a troca?" onNext={() => setStep(2)} nextDisabled={!customer}>
+      <WizardStep summary={summary} step={1} total={TOTAL_STEPS} title="Com quem foi a troca?" onNext={() => setStep(2)} nextDisabled={!customer}>
         <CustomerPicker customers={customers} selectedId={customer?.id ?? null} onSelect={(c) => { setCustomer(c); setStep(2); }} />
       </WizardStep>
     );
@@ -109,7 +121,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
 
   if (step === 2) {
     return (
-      <WizardStep step={2} total={TOTAL_STEPS} title="O que você entregou?" onBack={() => setStep(1)} onNext={() => setStep(3)} nextDisabled={!itemOut || outCents <= 0}>
+      <WizardStep summary={summary} step={2} total={TOTAL_STEPS} title="O que você entregou?" onBack={() => setStep(1)} onNext={() => setStep(3)} nextDisabled={!itemOut || outCents <= 0}>
         <ItemPicker
           items={items}
           allowUnstocked
@@ -126,7 +138,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
 
   if (step === 3) {
     return (
-      <WizardStep step={3} total={TOTAL_STEPS} title="O que você recebeu?" onBack={() => setStep(2)} onNext={() => setStep(4)} nextDisabled={!inName.trim() || inCents <= 0}>
+      <WizardStep summary={summary} step={3} total={TOTAL_STEPS} title="O que você recebeu?" onBack={() => setStep(2)} onNext={() => setStep(4)} nextDisabled={!inName.trim() || inCents <= 0}>
         <TextField label="Mercadoria recebida" required value={inName} onChange={(e) => setInName(e.target.value)} placeholder="Honda XRE 300 2021" autoComplete="off" autoFocus />
         <SelectField label="Tipo" value={inCategory} onChange={(e) => setInCategory(e.target.value)} options={typeOptions} />
         <MoneyField label="Valor negociado" required value={inValue} onChange={setInValue} hint="Entra no seu estoque por esse valor" />
@@ -136,7 +148,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
 
   if (step === 4) {
     return (
-      <WizardStep step={4} total={TOTAL_STEPS} title="Diferença" onBack={() => setStep(3)} onNext={() => setStep(5)} nextDisabled={!!settleProblem}>
+      <WizardStep summary={summary} step={4} total={TOTAL_STEPS} title="Diferença" onBack={() => setStep(3)} onNext={() => setStep(5)} nextDisabled={!!settleProblem}>
         <Card>
           <Row label={`Entregou: ${itemOut?.name}`} value={formatBRL(outCents / 100)} />
           <Row label={`Recebeu: ${inName}`} value={formatBRL(inCents / 100)} />
@@ -166,7 +178,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
   }
 
   return (
-    <WizardStep step={5} total={TOTAL_STEPS} title="Confere e salva" onBack={() => setStep(4)} onNext={save} nextLabel="Salvar troca" loading={saving} nextDisabled={!!settleProblem}>
+    <WizardStep summary={summary} step={5} total={TOTAL_STEPS} title="Confere e salva" onBack={() => setStep(4)} onNext={save} nextLabel="Salvar troca" loading={saving} nextDisabled={!!settleProblem}>
       <Card>
         <Row label="Cliente" value={customer?.name} />
         <Row label="Entregou" value={`${itemOut?.name} · ${formatBRL(outCents / 100)}`} />

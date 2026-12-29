@@ -1,6 +1,6 @@
 // src/app/actions/deals.ts
 // Ações manuais (formulário) de venda e troca.
-// Executam o MESMO domínio da voz: formulário → DealCommand → validação → executeDealCommand → RPC
+// Formulário → DealCommand → validação → executeDealCommand → RPC
 // atômica execute_deal_transaction. Mesmas regras de balanço, CMV, parcelamento, idempotência e auditoria.
 'use server';
 

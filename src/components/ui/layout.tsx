@@ -5,21 +5,21 @@ import type { ReactNode } from 'react';
 
 export function PageHeader({ title, back, subtitle, action }: { title: string; back?: string; subtitle?: ReactNode; action?: ReactNode }) {
   return (
-    <header className="mb-5 flex items-start gap-3">
+    <header className="mb-5 flex flex-wrap items-start gap-3">
       {back ? (
         <Link
           href={back}
           aria-label="Voltar"
-          className="-ml-2 mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/5 hover:text-white"
+          className="lg:hidden -ml-2 mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/5 hover:text-white"
         >
           <ArrowLeft className="h-6 w-6" aria-hidden />
         </Link>
       ) : null}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-32 flex-1">
         <h1 className="text-2xl font-bold leading-tight text-white">{title}</h1>
         {subtitle ? <div className="mt-1 text-base text-slate-400">{subtitle}</div> : null}
       </div>
-      {action ? <div className="shrink-0">{action}</div> : null}
+      {action ? <div className="ml-auto shrink-0">{action}</div> : null}
     </header>
   );
 }

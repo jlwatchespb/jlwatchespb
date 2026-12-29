@@ -1,8 +1,8 @@
 'use client';
-// Avulsos criados pela voz: vincular a um cadastro existente ou transformar em cadastro.
+// Avulsos: vincular a um cadastro existente ou transformar em cadastro.
 // Vincular não muda valores: só passa negócios, dívidas e pagamentos para o cadastro escolhido.
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog } from '@/components/ui/responsive-dialog';
 import { Link2, UserCheck } from 'lucide-react';
 import { linkProvisionalCustomerAction } from '@/app/actions/customers';
 import { confirmProvisionalItemAction, linkProvisionalItemAction, resolveItemCostAction } from '@/app/actions/items';
@@ -26,7 +26,7 @@ function Frame({ title, text, children }: { title: string; text: string; childre
 }
 
 export function ProvisionalCustomerPanel({ customer, candidates, summary }: { customer: { id: string; name: string }; candidates: CustomerOption[]; summary: { deals: number; receivable: number; loans: number } }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [linking, setLinking] = useState(false);
   const [target, setTarget] = useState<CustomerOption | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,12 +39,11 @@ export function ProvisionalCustomerPanel({ customer, candidates, summary }: { cu
       setError(null);
       const res = await linkProvisionalCustomerAction(customer.id, target.id);
       if (!res.ok) return setError(res.error);
-      router.push(`/app/clientes/${res.targetId}`);
-      router.refresh();
+      dialog.onSaved('Vínculo salvo.', `/app/clientes/${res.targetId}`);
     });
 
   return (
-    <Frame title="Cliente avulso" text="Entrou pela voz sem cadastro. Vincule a um cliente que já existe ou transforme em cadastro.">
+    <Frame title="Cliente avulso" text="Vincule a um cliente que já existe ou transforme em cadastro.">
       {!linking ? (
         <div className="grid gap-2 sm:grid-cols-2">
           <Button variant="secondary" onClick={() => setLinking(true)} disabled={others.length === 0}>
@@ -83,7 +82,7 @@ export function ProvisionalCustomerPanel({ customer, candidates, summary }: { cu
 }
 
 export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name: string }; stock: ItemOption[] }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [mode, setMode] = useState<'menu' | 'link' | 'confirm'>('menu');
   const [target, setTarget] = useState<ItemOption | null>(null);
   const [name, setName] = useState(item.name);
@@ -96,8 +95,7 @@ export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name
       setError(null);
       const res = await linkProvisionalItemAction(item.id, target.id);
       if (!res.ok) return setError(res.error);
-      router.push(`/app/estoque/${res.targetId}`);
-      router.refresh();
+      dialog.onSaved('Vínculo salvo.', `/app/estoque/${res.targetId}`);
     });
 
   const confirm = () =>
@@ -106,7 +104,7 @@ export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name
       const res = await confirmProvisionalItemAction(item.id, name);
       if (!res.ok) return setError(res.error);
       setMode('menu');
-      router.refresh();
+      dialog.refresh();
     });
 
   return (
@@ -165,7 +163,7 @@ export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name
 /** Custo que faltou numa venda: "quanto você pagou nela?" → o lucro passa a contar. */
 /** Fica montado mesmo sem pendência: assim a confirmação do lucro sobrevive à atualização da tela. */
 export function CostPendingPanel({ itemId, name, needed }: { itemId: string; name: string; needed: boolean }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [cost, setCost] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -178,7 +176,7 @@ export function CostPendingPanel({ itemId, name, needed }: { itemId: string; nam
       const res = await resolveItemCostAction(itemId, value);
       if (!res.ok) return setError(res.error);
       setDone(res.profit !== undefined ? `Custo salvo. Lucro da venda: ${formatBRL(res.profit)}.` : 'Custo salvo.');
-      router.refresh();
+      dialog.refresh();
     });
 
   if (done) return <Alert tone="success">{done}</Alert>;

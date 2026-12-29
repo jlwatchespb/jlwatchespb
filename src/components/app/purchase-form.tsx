@@ -2,7 +2,7 @@
 // Compra de qualquer país: dados do pedido + várias mercadorias. O custo em reais aparece enquanto digita,
 // com a mesma conta que a entrada no estoque usa.
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
 import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { savePurchaseAction } from '@/app/actions/purchases';
 import { COUNTRIES, CURRENCIES, currencyOfCountry, findCurrency, formatCurrency } from '@/lib/currencies';
@@ -71,7 +71,7 @@ const calculable = (l: PurchaseLine, rate: number | null): rate is number =>
   !!rate && l.unitValue > 0 && [l.unitValue, l.serviceValue, l.freightValue, l.importTax, l.targetSalePrice ?? 0, l.quantity].every(Number.isFinite);
 
 export function PurchaseForm({ id, number, initial, types, suggestions, today }: { id?: string; number?: number; initial?: PurchaseInput; types: ItemType[]; suggestions: PurchaseSuggestions; today: string }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [orderedOn, setOrderedOn] = useState(initial?.orderedOn ?? today);
   const [expectedOn, setExpectedOn] = useState(initial?.expectedOn ?? '');
   const [rateText, setRateText] = useState(initial ? percentText(initial.exchangeRate) : '');
@@ -125,6 +125,7 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
       if (match) setOpen(lines[Number(match[1]) - 1].key);
       return;
     }
+    if (saving) return;
     setSaving(true);
     try {
       const res = await savePurchaseAction(input, id);
@@ -133,7 +134,7 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
         setSaving(false);
         return;
       }
-      router.push(`/app/compras/${res.purchaseId}`);
+      dialog.onSaved('Pedido salvo.', id ? undefined : `/app/compras/${res.purchaseId}`);
     } catch {
       setError('Sem conexão. Confira na lista de compras se o pedido foi salvo antes de tentar de novo.');
       setSaving(false);
@@ -141,7 +142,7 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
   };
 
   return (
-    <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form id="purchase-form" noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <datalist id="compras-paises">{COUNTRIES.map((c) => <option key={c} value={c} />)}</datalist>
       <datalist id="compras-origens">{suggestions.origins.map((o) => <option key={o} value={o} />)}</datalist>
       <datalist id="compras-envios">{suggestions.methods.map((o) => <option key={o} value={o} />)}</datalist>
@@ -258,7 +259,7 @@ export function PurchaseForm({ id, number, initial, types, suggestions, today }:
       ) : null}
 
       {error ? <Alert>{error}</Alert> : null}
-      <Button type="submit" size="lg" className="w-full" loading={saving}>{id ? `Salvar pedido ${number}` : 'Salvar pedido'}</Button>
+      <DialogFooter><Button form="purchase-form" type="submit" loading={saving}>{saving ? 'Salvando…' : id ? `Salvar pedido ${number}` : 'Salvar pedido'}</Button></DialogFooter>
     </form>
   );
 }

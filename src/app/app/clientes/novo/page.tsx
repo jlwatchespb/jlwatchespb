@@ -1,18 +1,3 @@
-import type { Metadata } from 'next';
-import { CustomerForm } from '@/components/app/customer-form';
-import { PageHeader } from '@/components/ui/layout';
-import { safeNextPath } from '@/lib/auth/redirects';
-import { requireSession } from '@/lib/auth/session';
+import { legacySheet } from '@/app/app/_sheets/legacy';
 
-export const metadata: Metadata = { title: 'Novo cliente' };
-
-export default async function NewCustomerPage({ searchParams }: { searchParams: Promise<{ voltar?: string }> }) {
-  const [{ voltar }] = await Promise.all([searchParams, requireSession()]);
-  const returnTo = voltar ? safeNextPath(voltar, '') || undefined : undefined;
-  return (
-    <div className="mx-auto max-w-xl">
-      <PageHeader title="Novo cliente" back={returnTo ?? '/app'} />
-      <CustomerForm returnTo={returnTo} />
-    </div>
-  );
-}
+export default legacySheet('clientes/novo');

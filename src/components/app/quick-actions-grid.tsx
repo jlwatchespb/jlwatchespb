@@ -24,11 +24,11 @@ const quickActions: QuickAction[] = [
 
 export function QuickActionsGrid() {
   return (
-    <div className="grid max-w-4xl grid-cols-3 gap-2 sm:gap-3">
+    <div className="grid grid-cols-3 gap-2 sm:gap-3">
       {quickActions.map((action) => <QuickActionCard key={action.href} {...action} />)}
       <Link
         href="/app/compras"
-        className="col-span-3 flex min-h-14 touch-manipulation items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-colors hover:border-emerald-400/35 hover:bg-slate-900 active:bg-slate-800 sm:p-3"
+        className="col-span-3 flex lg:hidden min-h-14 touch-manipulation items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-colors hover:border-emerald-400/35 hover:bg-slate-900 active:bg-slate-800 sm:p-3"
       >
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneClass.sky}`}><Plane className="h-5 w-5" aria-hidden /></span>
         <span className="min-w-0">
@@ -44,10 +44,10 @@ function QuickActionCard({ href, icon, label, hint, tone }: QuickAction) {
   return (
     <Link
       href={href}
-      className="flex min-h-[108px] min-w-0 touch-manipulation flex-col items-start rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-[background-color,border-color,transform] hover:border-emerald-400/35 hover:bg-slate-900 focus-visible:border-emerald-400/70 focus-visible:ring-2 focus-visible:ring-emerald-400/30 active:scale-[0.98] active:bg-slate-800 sm:min-h-[112px] sm:p-3"
+      className="flex min-h-[108px] min-w-0 touch-manipulation flex-col items-start rounded-2xl border border-white/10 bg-slate-900/70 p-2.5 transition-[background-color,border-color,transform] hover:border-emerald-400/35 hover:bg-slate-900 focus-visible:border-emerald-400/70 focus-visible:ring-2 focus-visible:ring-emerald-400/30 active:scale-[0.98] active:bg-slate-800 sm:min-h-[112px] sm:p-3 lg:min-h-36 lg:p-5"
     >
       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneClass[tone]}`}>{icon}</span>
-      <span className="mt-2 block min-w-0 text-xs font-semibold leading-4 text-white sm:text-sm sm:leading-5">{label}</span>
+      <span className="mt-2 block min-w-0 text-xs font-semibold leading-4 text-white sm:text-base sm:leading-5">{label}</span>
       <span className="mt-0.5 hidden text-xs leading-4 text-slate-400 sm:block">{hint}</span>
     </Link>
   );

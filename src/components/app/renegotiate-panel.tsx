@@ -2,7 +2,7 @@
 // Renegociar: junta parcelas em aberto (todas ou só as atrasadas) numa nova grade.
 // As antigas ficam no histórico como "renegociada"; a nova grade fecha com o saldo (conferido no banco).
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog } from '@/components/ui/responsive-dialog';
 import { renegotiateDebtAction } from '@/app/actions/payments';
 import { addDaysISO, formatBRL } from '@/lib/format';
 import { toCents } from '@/lib/finance/money';
@@ -17,7 +17,7 @@ interface OpenInst {
 }
 
 export function RenegotiatePanel({ receivableId, open, today }: { receivableId: string; open: OpenInst[]; today: string }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [expanded, setExpanded] = useState(false);
   const overdue = open.filter((i) => i.dueDate < today);
   const [scope, setScope] = useState<'all' | 'overdue'>(overdue.length > 0 ? 'overdue' : 'all');
@@ -52,7 +52,7 @@ export function RenegotiatePanel({ receivableId, open, today }: { receivableId: 
       }
       setMessage(res.message);
       setExpanded(false);
-      router.refresh();
+      dialog.clean(); dialog.refresh();
     });
   };
 

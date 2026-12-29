@@ -4,10 +4,9 @@
 // entre homônimos: retorna 'ambiguous' com os candidatos e a pergunta para o usuário.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { EntityReference } from '@/lib/ai/context_manager';
 
 export type ResolutionStatus = 'resolved' | 'ambiguous' | 'not_found';
-export type MatchedBy = 'id' | 'context' | 'exact' | 'tokens';
+export type MatchedBy = 'id' | 'exact' | 'tokens';
 
 export interface EntityCandidate {
   id: string;
@@ -125,7 +124,7 @@ async function fetchCandidateRows<T extends { name: string }>(
 
 export async function resolveCustomerReference(
   supabase: SupabaseClient,
-  ref: { id?: string; name?: string; context?: EntityReference }
+  ref: { id?: string; name?: string }
 ): Promise<ResolutionResult<ResolvedCustomer>> {
   const loadById = async (id: string) => {
     const { data } = await supabase
@@ -143,12 +142,6 @@ export async function resolveCustomerReference(
 
   const name = ref.name?.trim();
 
-  // ID persistido no contexto só quando a fala não traz nome (pronome) ou traz exatamente o mesmo nome.
-  // Nome parcial ("João") com vários candidatos sempre pergunta, mesmo que um deles esteja no contexto.
-  if (ref.context?.id && (!name || normalizeName(name) === normalizeName(ref.context.name))) {
-    const found = await loadById(ref.context.id);
-    if (found) return { status: 'resolved', entity: found, matchedBy: 'context' };
-  }
 
   if (!name) {
     return { status: 'not_found', promptQuestion: 'De qual cliente você está falando?' };
@@ -179,7 +172,7 @@ export async function resolveCustomerReference(
 
 export async function resolveItemReference(
   supabase: SupabaseClient,
-  ref: { id?: string; reference?: string; context?: EntityReference; statuses?: string[] }
+  ref: { id?: string; reference?: string; statuses?: string[] }
 ): Promise<ResolutionResult<ResolvedItem>> {
   const statuses = ref.statuses ?? ['disponivel'];
   type ItemRow = { id: string; name: string; acquisition_cost: number; status: string };
@@ -209,10 +202,6 @@ export async function resolveItemReference(
 
   const reference = ref.reference?.trim();
 
-  if (ref.context?.id && (!reference || normalizeName(reference) === normalizeName(ref.context.name))) {
-    const found = await loadById(ref.context.id);
-    if (found) return { status: 'resolved', entity: toItem(found), matchedBy: 'context' };
-  }
 
   if (!reference) {
     return { status: 'not_found', promptQuestion: 'Qual mercadoria?' };

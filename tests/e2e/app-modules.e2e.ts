@@ -1,43 +1,20 @@
-// tests/e2e/app-modules.e2e.ts
-// Fluxos obrigatórios do ciclo "módulos com atalhos" contra o Supabase real, pelo MESMO código que as telas
-// chamam (domínio + RPCs) e pelo mesmo pipeline de voz (runVoicePipeline com contexto da tela).
-// E2E_INTERPRETER=llm | rules | auto (padrão: LLM se houver chave).
-
 import assert from 'assert';
 import { adminClient, anonClient, createTestUser, run, sql, test, TestUser } from './helpers';
 import { createCustomer, mergeProvisionalCustomer, updateCustomer } from '../../src/lib/domain/customers';
-import { createItem, mergeProvisionalItem } from '../../src/lib/domain/items';
+import { createItem, mergeProvisionalItem, resolveItemCost } from '../../src/lib/domain/items';
 import { buildManualSaleCommand, buildManualTradeCommand } from '../../src/lib/domain/manual-deal-commands';
 import { executeDealCommand } from '../../src/lib/domain/command-executor';
 import { createLoanContract } from '../../src/lib/domain/loans';
 import { todayISO } from '../../src/lib/domain/loan-plan';
 import { applySettlement, renegotiateInstallments, reverseSettlement } from '../../src/lib/domain/financial-operations';
 import { getCustomerDetail, getDashboard, getLoanDetail, listCustomers, listDeals, listOpenDebts, listStock } from '../../src/lib/domain/app-data';
-import { runVoicePipeline, VoiceProcessResult } from '../../src/lib/ai/orchestrator';
-import { interpretVoiceCommandWithLLM, InterpretMode } from '../../src/lib/ai/interpret';
-import { isLLMConfigured } from '../../src/lib/ai/provider';
 import { addDaysISO } from '../../src/lib/format';
-import type { ScreenContext } from '../../src/lib/ai/screen-context';
-
-const requested = (process.env.E2E_INTERPRETER || 'auto').toLowerCase();
-const mode: InterpretMode = requested === 'rules' ? 'rules_only' : requested === 'llm' ? 'llm_required' : 'auto';
-const label = mode === 'rules_only' || !isLLMConfigured() ? 'parser determinístico' : 'LLM real';
 
 let user: TestUser;
 const ids: Record<string, string> = {};
 const today = todayISO();
 const firstDue = addDaysISO(today, 30);
 
-async function say(text: string, screen?: ScreenContext): Promise<VoiceProcessResult> {
-  const res = await runVoicePipeline(text, {
-    supabase: user.client,
-    userId: user.id,
-    screen,
-    interpret: (t, ctx) => interpretVoiceCommandWithLLM(t, ctx, { mode }),
-  });
-  console.log(`      > "${text}"${screen ? ' [tela do cliente]' : ''}\n      < [${res.assistant.status}] ${res.humanResponse}`);
-  return res;
-}
 
 const one = async <T>(query: string, params: unknown[]) => (await sql<T>(query, params))[0];
 
@@ -81,7 +58,7 @@ test('fluxo 2: nova mercadoria iPhone com compra 2000 + conserto 200 + frete 50 
   assert.strictEqual(dash?.emMercadoria, 2250);
 });
 
-test('fluxo 3: nova venda → Carlos → iPhone → 3200 → 1000 Pix → 4×550 (mesmo executor da voz, idempotente)', async () => {
+test('fluxo 3: nova venda → Carlos → iPhone → 3200 → 1000 Pix → 4×550 (idempotente)', async () => {
   const built = buildManualSaleCommand({
     customerId: ids.carlos,
     itemId: ids.iphone,
@@ -252,12 +229,10 @@ test('fluxo 5: receber pagamento → Carlos (2 dívidas, escolha explícita) →
   assert.strictEqual(num((await one<{ balance: string }>('SELECT balance FROM receivables WHERE id = $1', [ids.loanRec])).balance), 2000);
 });
 
-test(`fluxo 6: voz contextual na tela do Carlos — "Ele pagou mais 500 do empréstimo." (${label})`, async () => {
+test('fluxo 6: pagamento no empréstimo preserva o saldo da venda', async () => {
   const saleBefore = num((await one<{ balance: string }>('SELECT balance FROM receivables WHERE id = $1', [ids.saleRec])).balance);
-  const res = await say('Ele pagou mais 500 do empréstimo.', { customerId: ids.carlos });
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
-  assert.ok(res.assistant.status === 'executed' && res.assistant.undoAvailable && res.assistant.operationType === 'payment');
-
+  const res = await applySettlement(user.client, { kind: 'payment', receivableId: ids.loanRec, amount: 500, paymentMethod: 'pix', source: 'manual' });
+  assert.ok(res.success && res.settlementId);
   const settlement = await one<{ customer_id: string; receivable_id: string; amount: string }>(
     `SELECT customer_id, receivable_id, amount FROM settlements WHERE user_id = $1 AND reversal_of IS NULL ORDER BY created_at DESC LIMIT 1`,
     [user.id]
@@ -265,23 +240,6 @@ test(`fluxo 6: voz contextual na tela do Carlos — "Ele pagou mais 500 do empr�
   assert.deepStrictEqual([settlement.customer_id, settlement.receivable_id, num(settlement.amount)], [ids.carlos, ids.loanRec, 500], 'Carlos, empréstimo certo, valor certo');
   assert.strictEqual(num((await one<{ balance: string }>('SELECT balance FROM receivables WHERE id = $1', [ids.loanRec])).balance), 1500, 'saldo certo');
   assert.strictEqual(num((await one<{ balance: string }>('SELECT balance FROM receivables WHERE id = $1', [ids.saleRec])).balance), saleBefore, 'a venda do iPhone não foi tocada');
-});
-
-test(`voz: "Emprestei dois mil pro Pedro em cinco de quinhentos" cria o mesmo contrato do formulário (${label})`, async () => {
-  const ask = await say('Emprestei dois mil pro Pedro em cinco de quinhentos.');
-  assert.strictEqual(ask.assistant.status, 'needs_input', 'vencimento não é inventado');
-  const res = await say('Todo dia 10.');
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
-  assert.match(res.humanResponse, /Emprestei R\$ 2\.000 pro Pedro/);
-  const loan = await one<{ principal_amount: string; interest_amount: string; total_amount: string; installments_count: number; source: string; name: string }>(
-    `SELECT l.principal_amount, l.interest_amount, l.total_amount, l.installments_count, l.source, c.name
-       FROM loan_contracts l JOIN customers c ON c.id = l.customer_id WHERE l.user_id = $1 ORDER BY l.created_at DESC LIMIT 1`,
-    [user.id]
-  );
-  assert.deepStrictEqual(
-    [num(loan.principal_amount), num(loan.interest_amount), num(loan.total_amount), loan.installments_count, loan.source, loan.name],
-    [2000, 500, 2500, 5, 'voice', 'Pedro']
-  );
 });
 
 test('histórico e telas do Carlos: venda, empréstimo, pagamentos e estorno; negócios com recebido / a receber', async () => {
@@ -297,6 +255,7 @@ test('histórico e telas do Carlos: venda, empréstimo, pagamentos e estorno; ne
   const deals = await listDeals(user.client);
   const sale = deals.find((d) => d.id === ids.saleDeal)!;
   assert.deepStrictEqual([sale.title, sale.received, sale.toReceive], ['iPhone 13 128GB Preto', 1000, 2200]);
+  assert.deepStrictEqual(await listDeals(user.client, ids.saleDeal), [sale]);
   const trade = deals.find((d) => d.id === ids.tradeDeal)!;
   assert.deepStrictEqual([trade.type, trade.paid, trade.title], ['troca', 5000, 'Honda Bros 2019 ⇄ Honda XRE 300']);
 });
@@ -341,13 +300,20 @@ test('fotos de mercadoria: bucket privado, todo usuário ativo vê, inativo e vi
   }
 });
 
-// ------------------------------------------------------------------ voz não fica refém de cadastro
+// ------------------------------------------------------------------ cadastros avulsos
 
-test(`voz: "Vendi o iPhone 15 pro Marcos por 3 mil no Pix" sem iPhone nem Marcos → venda avulsa + pergunta o custo (${label})`, async () => {
-  const res = await say('Vendi o iPhone 15 pro Marcos por 3 mil no Pix.');
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
-  assert.match(res.humanResponse, /Não estavam no cadastro: Marcos e iPhone 15/);
-  assert.match(res.humanResponse, /Quanto você pagou/);
+async function unstocked(customerId: string, name: string, totalValue: number) {
+  const built = buildManualSaleCommand({ customerId, newItem: { name }, totalValue, cashInflow: totalValue, paymentMethod: 'pix' });
+  assert.ok(built.ok);
+  const result = await executeDealCommand(built.command, { supabase: user.client, userId: user.id, source: 'MANUAL_WEB' });
+  assert.ok(result.success, result.humanSummary);
+  return result;
+}
+
+test('venda avulsa e preenchimento posterior do custo', async () => {
+  const marcos = await createCustomer(user.client, user.id, { name: 'Marcos' }, { provisional: true });
+  assert.ok(marcos.ok);
+  const res = await unstocked(marcos.customer.id, 'iPhone 15', 3000);
   ids.avulsoDeal = res.dealId!;
 
   const deal = await one<{ total_value: string; recognized_profit: string; profit_pending: boolean; customer_id: string }>(
@@ -362,36 +328,23 @@ test(`voz: "Vendi o iPhone 15 pro Marcos por 3 mil no Pix" sem iPhone nem Marcos
   assert.match(item.name, /iPhone 15/i);
   ids.avulsoItem = item.id;
 
-  const cost = await say('Paguei dois mil nele.');
-  assert.strictEqual(cost.assistant.status, 'executed', cost.humanResponse);
-  assert.match(cost.humanResponse, /Lucro da venda: R\$ 1\.000/);
+  const cost = await resolveItemCost(user.client, ids.avulsoItem, 2000);
+  assert.ok(cost.ok);
   const after = await one<{ recognized_profit: string; profit_pending: boolean }>('SELECT recognized_profit, profit_pending FROM deals WHERE id = $1', [ids.avulsoDeal]);
   assert.deepStrictEqual([num(after.recognized_profit), after.profit_pending], [1000, false]);
   assert.strictEqual((await one<{ n: number }>('SELECT count(*)::int AS n FROM deals WHERE user_id = $1 AND total_value = 3000 AND customer_id = $2', [user.id, ids.marcos])).n, 1, 'a resposta do custo não gerou venda nova');
 });
 
-test(`voz: venda sem dizer o cliente vira "Cliente avulso"; empréstimo para nome desconhecido também (${label})`, async () => {
-  const sale = await say('Vendi um carregador por 80 reais no Pix.');
-  assert.strictEqual(sale.assistant.status, 'executed', sale.humanResponse);
-  const c = await one<{ name: string; is_provisional: boolean }>(
-    'SELECT c.name, c.is_provisional FROM deals d JOIN customers c ON c.id = d.customer_id WHERE d.id = $1', [sale.dealId]);
-  assert.deepStrictEqual([c.name, c.is_provisional], ['Cliente avulso', true]);
-
-  assert.strictEqual((await say('Emprestei mil pro Jonas em duas de 600.')).assistant.status, 'needs_input', 'vencimento não é inventado');
-  const loan = await say('Todo dia 10.');
-  assert.strictEqual(loan.assistant.status, 'executed', loan.humanResponse);
+test('empréstimo de cliente avulso mantém saldo e parcelas', async () => {
+  const customer = await createCustomer(user.client, user.id, { name: 'Jonas' }, { provisional: true });
+  assert.ok(customer.ok);
+  const loan = await createLoanContract(user.client, { customerId: customer.customer.id, principal: 1000, interestType: 'fixed_amount', interestAmount: 200, installmentsCount: 2, firstDueDate: firstDue, source: 'manual' });
+  assert.ok(loan.success);
   const j = await one<{ id: string; is_provisional: boolean; total: string }>(
     `SELECT c.id, c.is_provisional, l.total_amount AS total FROM loan_contracts l JOIN customers c ON c.id = l.customer_id
       WHERE l.user_id = $1 AND c.name = 'Jonas'`, [user.id]);
   assert.deepStrictEqual([j.is_provisional, num(j.total)], [true, 1200]);
   ids.jonas = j.id;
-});
-
-test(`voz na tela do Carlos sem dizer o nome: "Vendi um fone por 100 no Pix" é venda para o Carlos, não avulso (${label})`, async () => {
-  const res = await say('Vendi um fone por 100 no Pix.', { customerId: ids.carlos });
-  assert.strictEqual(res.assistant.status, 'executed', res.humanResponse);
-  const deal = await one<{ customer_id: string }>('SELECT customer_id FROM deals WHERE id = $1', [res.dealId]);
-  assert.strictEqual(deal.customer_id, ids.carlos);
 });
 
 test('vincular cliente avulso a um cadastro: dívidas, empréstimos e pagamentos passam; avulso some', async () => {
@@ -421,8 +374,7 @@ test('vincular cliente avulso a um cadastro: dívidas, empréstimos e pagamentos
 test('vincular mercadoria avulsa a uma do estoque recalcula o lucro com o custo dela', async () => {
   const tv = await createItem(user.client, user.id, { name: 'TV Samsung 50', acquisitionCost: 700 });
   assert.ok(tv.ok);
-  const sale = await say('Vendi uma televisão pro Paulo por mil no Pix.');
-  assert.strictEqual(sale.assistant.status, 'executed', sale.humanResponse);
+  const sale = await unstocked(ids.paulo, 'Televisão', 1000);
   const avulso = await one<{ id: string; is_provisional: boolean }>(
     `SELECT i.id, i.is_provisional FROM items i JOIN deal_items di ON di.item_id = i.id WHERE di.deal_id = $1`, [sale.dealId]);
   assert.strictEqual(avulso.is_provisional, true, '"televisão" não casou com "TV Samsung 50": entrou avulsa');
@@ -446,4 +398,4 @@ test('formulário: venda de mercadoria fora do estoque com custo informado já r
   assert.deepStrictEqual([num(deal.recognized_profit), deal.profit_pending], [35, false]);
 });
 
-run('E2E: MÓDULOS DO APP (clientes, estoque, venda, troca, empréstimo, recebimento, voz contextual)');
+run('E2E: MÓDULOS DO APP (clientes, estoque, venda, troca, empréstimo, recebimento)');

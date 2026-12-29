@@ -1,6 +1,6 @@
 'use client';
 // Seletores com busca para os fluxos (venda, troca, empréstimo, recebimento).
-// Lista em cards grandes, sem tabela; cadastro rápido sem sair do fluxo.
+// Cadastro rápido sem sair do fluxo.
 import { useId, useMemo, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
 import { saveCustomerAction } from '@/app/actions/customers';

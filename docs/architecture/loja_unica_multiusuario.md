@@ -17,8 +17,8 @@ Os relatórios e planos anteriores nesta pasta descrevem a versão multi-tenant 
 - `user_id` nas tabelas do negócio é o **autor** do registro, não o dono. Um trigger impede trocar o autor.
 - As políticas RLS exigem `is_active_member()`; ao inserir, `user_id` precisa ser o próprio usuário.
 - `store_settings` tem uma única linha, com os dados da loja usados como credor nos contratos.
-- Continuam pessoais: conversa de voz em andamento, histórico de IA e limite de uso da voz.
-- "Desfazer a última ação" vale para a última ação da própria pessoa.
+- O assistente de voz foi removido. Os registros anteriores permanecem no banco para preservar o histórico.
+- **Desfazer** um recebimento continua sujeito às regras de autoria e auditoria da operação.
 - Fotos ficam na pasta `loja/` do bucket privado `item-photos`.
 
 ## Testes

@@ -1,17 +1,16 @@
 // src/lib/domain/command-executor.ts
-// Executor seguro de negociações — camada única entre a IA/APIs e o banco.
+// Executor seguro de negociações — camada única entre os formulários e o banco.
 // Garante: schema válido, ausência de ambiguidade, balanço contábil fechado,
 // resolução de entidades sem escolha silenciosa e execução atômica via RPC `execute_deal_transaction`.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DealCommand } from '@/types/deal-command';
-import { validateDealCommandPayload } from '@/lib/ai/schemas/deal-command.schema';
+import { validateDealCommandPayload } from '@/lib/domain/deal-command.schema';
 import { validateDealBalance } from '@/lib/finance/deal-balance';
 import { calculateItemCMVCents, calculateDealTotalCMVCents } from '@/lib/finance/cmv';
 import { calculateProjectedProfitCents } from '@/lib/finance/profit';
 import { generateInstallmentScheduleCents } from '@/lib/finance/installments';
 import { toCents, toReais } from '@/lib/finance/money';
-import type { ConversationContext } from '@/lib/ai/context_manager';
 import {
   EntityCandidate,
   resolveCustomerReference,
@@ -19,7 +18,7 @@ import {
   ResolvedItem,
 } from '@/lib/domain/entity-resolver';
 
-/** Nome do cliente avulso quando a fala não disse com quem foi o negócio. */
+/** Nome do cliente avulso quando não há cliente identificado. */
 export const UNNAMED_CUSTOMER = 'Cliente avulso';
 
 export interface PendingEntityChoice {
@@ -54,13 +53,11 @@ export interface CommandExecutionResult {
 export interface ExecutionDeps {
   supabase: SupabaseClient;
   userId: string;
-  source?: 'VOICE_ASSISTANT' | 'MANUAL_WEB' | 'API';
-  context?: ConversationContext;
+  source?: 'MANUAL_WEB' | 'API';
 }
 
 export async function executeDealCommand(command: DealCommand, deps: ExecutionDeps): Promise<CommandExecutionResult> {
-  const { supabase, userId, context } = deps;
-  const source = deps.source ?? 'VOICE_ASSISTANT';
+  const { supabase, userId } = deps;
 
   // 1. Schema: payload inválido nunca executa, nem parcialmente
   const validation = validateDealCommandPayload(command);
@@ -124,7 +121,6 @@ export async function executeDealCommand(command: DealCommand, deps: ExecutionDe
     : await resolveCustomerReference(supabase, {
         id: counterparty.id,
         name: counterparty.name,
-        context: context?.lastCustomer,
       });
 
   let customer: { id: string; name: string } | undefined;
@@ -148,16 +144,15 @@ export async function executeDealCommand(command: DealCommand, deps: ExecutionDe
   const resolvedItems: ResolvedItem[] = [];
   const newItems: Array<{ index: number; name: string; acquisitionCost?: number }> = [];
   for (const [index, itOut] of cmd.itemsOut.entries()) {
-    const spokenName = (itOut.reference || itOut.description || '').trim();
+    const itemName = (itOut.reference || itOut.description || '').trim();
     if (itOut.newItem && !itOut.itemId) {
-      if (!spokenName) return { success: false, humanSummary: 'Qual mercadoria você vendeu?', errorType: 'validation' };
-      newItems.push({ index, name: spokenName, acquisitionCost: itOut.acquisitionValue });
+      if (!itemName) return { success: false, humanSummary: 'Qual mercadoria você vendeu?', errorType: 'validation' };
+      newItems.push({ index, name: itemName, acquisitionCost: itOut.acquisitionValue });
       continue;
     }
     const itemRes = await resolveItemReference(supabase, {
       id: itOut.itemId,
       reference: itOut.reference || itOut.description,
-      context: context?.lastItem,
       statuses: ['disponivel', 'reservado'],
     });
 
@@ -171,8 +166,8 @@ export async function executeDealCommand(command: DealCommand, deps: ExecutionDe
         errorType: 'resolution',
       };
     }
-    if (itemRes.status === 'not_found' && !itOut.itemId && spokenName) {
-      newItems.push({ index, name: spokenName, acquisitionCost: itOut.acquisitionValue });
+    if (itemRes.status === 'not_found' && !itOut.itemId && itemName) {
+      newItems.push({ index, name: itemName, acquisitionCost: itOut.acquisitionValue });
       continue;
     }
     if (itemRes.status !== 'resolved' || !itemRes.entity) {
@@ -269,7 +264,7 @@ export async function executeDealCommand(command: DealCommand, deps: ExecutionDe
     deal_type: dealType,
     total_value: toReais(dealTotalCents),
     recognized_profit: toReais(recognizedProfitCents),
-    source: source === 'VOICE_ASSISTANT' ? 'voice' : 'manual',
+    source: 'manual',
     deal_date: new Date().toISOString().split('T')[0],
     notes: cmd.notes || null,
     items_out: itemsOutPayload,

@@ -4,7 +4,7 @@
 
 import type { DealCommand, PaymentMethodType } from '@/types/deal-command';
 import type { PaymentMethod } from '@/types/domain';
-import { validateDealCommandPayload } from '@/lib/ai/schemas/deal-command.schema';
+import { validateDealCommandPayload } from '@/lib/domain/deal-command.schema';
 import { toCents } from '@/lib/finance/money';
 
 /** Mercadoria vendida que não está no estoque (nasce vendida; sem custo → lucro pendente). */

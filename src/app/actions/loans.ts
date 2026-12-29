@@ -1,6 +1,6 @@
 // src/app/actions/loans.ts
 // Empréstimo manual: o formulário monta a entrada e o domínio calcula, confere e grava
-// pela RPC atômica create_loan_contract — o mesmo caminho do "emprestei ..." por voz.
+// pela RPC atômica create_loan_contract.
 'use server';
 
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';

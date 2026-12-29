@@ -1,12 +1,11 @@
-// src/app/api/operations/reverse/route.ts
-// Botão "desfazer" do front: estorna a operação devolvida em `assistant.operationId` (pagamento ou
-// abatimento). Estorno idempotente e com histórico (nada é apagado). Responde no contrato AssistantResponse.
-
+// Estorno idempotente de pagamentos e abatimentos. Preserva o formato de resposta da API.
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
-import { reverseAndDescribe } from '@/lib/ai/orchestrator';
-import { errorResponse } from '@/lib/api/assistant-response';
+import { reverseAndDescribe } from '@/lib/domain/reverse';
+function errorResponse(code: 'unauthenticated' | 'validation' | 'not_found' | 'internal', message: string) {
+  return { status: 'error' as const, code, message, retryable: code === 'internal' };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -31,12 +30,12 @@ export async function POST(request: Request) {
   }
 
   const customerName = (settlement.customers as unknown as { name: string } | null)?.name;
-  const outcome = await reverseAndDescribe(supabase, settlement.id, customerName, 'Desfazer pelo app', 'manual');
-  if (outcome.error) console.warn('[operations/reverse]', outcome.error);
+  const outcome = await reverseAndDescribe(supabase, settlement.id, customerName, 'Desfazer pelo app');
+  if (!outcome.success && outcome.error) console.warn('[operations/reverse]', outcome.error);
 
   const assistant =
-    outcome.executionStatus === 'executed'
-      ? { status: 'executed' as const, message: outcome.humanResponse, undoAvailable: false, operationId: outcome.operation?.id, operationType: 'reversal' as const }
+    outcome.success
+      ? { status: 'executed' as const, message: outcome.humanResponse, undoAvailable: false, operationId: outcome.id, operationType: 'reversal' as const }
       : errorResponse(outcome.errorCode ?? 'internal', outcome.humanResponse);
   return NextResponse.json({ assistant }, { status: assistant.status === 'executed' ? 200 : 422 });
 }

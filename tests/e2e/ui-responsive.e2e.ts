@@ -3,7 +3,7 @@
 //  - matriz de aparelhos com alturas reais e safe areas simuladas: sem overflow,
 //    sem controles sob notch/status bar/home indicator e com alvos de toque adequados
 //  - proteção de rotas (sem sessão → /login?next; logado em /login → /app)
-//  - fluxos clicando: nova venda com parcelamento, receber pagamento + desfazer, voz contextual (texto)
+//  - fluxos clicando: nova venda com parcelamento, receber pagamento + desfazer, troca, contrato e perfil
 //
 //   npm run build && npx next start -p 3100
 //   UI_BASE_URL=http://localhost:3100 UI_SCREENSHOT_DIR=<pasta> npx tsx tests/e2e/ui-responsive.e2e.ts
@@ -31,6 +31,9 @@ const DEVICE_MATRIX: DeviceProfile[] = [
   { name: 'Android Pixel/Samsung', width: 412, height: 915, safeTop: 24, safeBottom: 0 },
   { name: 'iPhone Pro Max', width: 430, height: 932, safeTop: 59, safeBottom: 34 },
   { name: 'Tablet', width: 768, height: 1024, safeTop: 0, safeBottom: 0 },
+  { name: 'Notebook', width: 1024, height: 768, safeTop: 0, safeBottom: 0 },
+  { name: 'Desktop compacto', width: 1280, height: 800, safeTop: 0, safeBottom: 0 },
+  { name: 'Monitor', width: 1920, height: 1080, safeTop: 0, safeBottom: 0 },
   { name: 'Desktop', width: 1440, height: 900, safeTop: 0, safeBottom: 0 },
   { name: 'Mobile sem inset', width: 390, height: 844, safeTop: 0, safeBottom: 0 },
 ];
@@ -46,14 +49,14 @@ const ids: Record<string, string> = {};
 async function authedContext(width: number, height = DEVICE_MATRIX.find((device) => device.width === width)?.height ?? 900): Promise<BrowserContext> {
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'pt-BR', hasTouch: width < 1024 });
   await ctx.addCookies(cookies);
-  await ctx.grantPermissions(['microphone'], { origin: BASE });
   return ctx;
 }
 
 async function open(page: Page, route: string) {
   const res = await page.goto(`${BASE}${route}`, { waitUntil: 'load', timeout: 60_000 });
   assert.ok(res && res.status() < 400, `${route}: HTTP ${res?.status()}`);
-  await page.locator('main h1').first().waitFor({ timeout: 15_000 });
+  const sheet = /^\/app\/(receber|(?:estoque|clientes|compras|vendas|trocas|emprestimos|negocios)\/[^/?]+(?:\/editar)?(?:\?|$))/.test(route);
+  await page.locator(sheet ? 'dialog[open] h1' : 'main h1').first().waitFor({ timeout: 15_000 });
 }
 
 async function applySafeArea(page: Page, device: DeviceProfile) {
@@ -69,7 +72,19 @@ async function screenshot(page: Page, device: DeviceProfile, route: string) {
 
 test('setup: usuário com cliente, estoque, venda parcelada e empréstimo', async () => {
   assert.ok(CHROME, 'Chrome não encontrado (defina CHROME_PATH)');
-  user = await createTestUser('ui');
+  user = await createTestUser('ui', { full_name: 'Lucas Martins' });
+  if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+  ids.photo = 'loja/' + crypto.randomUUID() + '.png';
+  const uploaded = await user.client.storage.from('item-photos').upload(ids.photo, fs.readFileSync('public/icon-192.png'), { contentType: 'image/png' });
+  assert.ifError(uploaded.error);
+  for (const [model, value] of [['Presage', 2400], ['Prospex', 3100], ['5 Sports', 1550]] as const) {
+    const item = await createItem(user.client, user.id, {
+      name: 'Seiko ' + model, category: 'relogio', brand: 'Seiko', model, identifier: 'JL-' + value, photoPath: ids.photo,
+      acquisitionCost: value - 600, targetSalePrice: value,
+    }, [{ category: 'reparo', amount: 50 }]);
+    assert.ok(item.ok);
+    ids[model] = item.itemId;
+  }
   const carlos = await createCustomer(user.client, user.id, { name: 'Carlos Alberto', phone: '83999999999' });
   assert.ok(carlos.ok);
   ids.carlos = carlos.ok ? carlos.customer.id : '';
@@ -97,7 +112,7 @@ test('setup: usuário com cliente, estoque, venda parcelada e empréstimo', asyn
   });
   assert.ifError((await ssr.auth.signInWithPassword({ email: user.email, password: user.password })).error);
   cookies = [...jar.entries()].map(([name, value]) => ({ name, value, url: BASE }));
-  browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  browser = await chromium.launch({ executablePath: CHROME, headless: true });
 });
 
 test('proteção de rotas no navegador: sem sessão → login com next; logado no /login → /app', async () => {
@@ -218,26 +233,30 @@ for (const device of DEVICES) {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       const check = await page.evaluate(({ mobile, safeTop, safeBottom }) => {
         const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-        const sidebar = document.querySelectorAll('aside, [class*="sidebar" i], [aria-label*="menu" i]').length;
+        const side = document.querySelector('aside')!.getBoundingClientRect();
+        const area = document.querySelector('main')!.getBoundingClientRect();
+        const sheet = document.querySelector('dialog[open]');
+        const sidebar = mobile ? !side.width : side.left === 0 && side.width >= 72 && area.left >= side.right && area.width >= innerWidth - 260;
         const small: string[] = [];
-        const header = document.querySelector('header');
+        const header = sheet?.querySelector("header") ?? document.querySelector('header.safe-top');
         const headerControls = [...(header?.querySelectorAll('a, button') || [])].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
-        const bottomNav = document.querySelector('nav[aria-label="Navegação inferior"]');
+        const bottomNav = sheet?.querySelector("footer") ?? document.querySelector('nav[aria-label="Navegação inferior"]');
         const bottomControls = [...(bottomNav?.querySelectorAll('a, button') || [])].map((element) => element.getBoundingClientRect()).filter((rect) => rect.width && rect.height);
         const brand = header?.querySelector('a[aria-label="JL Watches — Início"]')?.getBoundingClientRect();
-        const badge = [...(header?.querySelectorAll('a[href="/app/conta"]') || [])]
+        const badge = [...(header?.querySelectorAll('button') || [])]
           .map((element) => element.getBoundingClientRect()).find((rect) => rect.width && rect.height);
-        const lastContent = document.querySelector('main')?.lastElementChild?.getBoundingClientRect();
+        const lastContent = sheet ? null : document.querySelector('main')?.lastElementChild?.getBoundingClientRect();
         if (mobile) {
-          for (const el of Array.from(document.querySelectorAll('main button, main a, nav a, nav button, [role="radio"], [role="tab"]'))) {
+          for (const el of Array.from(document.querySelectorAll('main button, main a, nav a, nav button, dialog[open] button, [role="radio"], [role="tab"]'))) {
             const r = (el as HTMLElement).getBoundingClientRect();
             if (r.width === 0 || r.height === 0) continue;
             if ((el as HTMLElement).closest('p')) continue; // link dentro de texto
-            if (r.height < 40) small.push(`${el.tagName}:${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 24)}(${Math.round(r.height)}px)`);
+            if (el.matches('.record-link') && el.closest('tr')!.getBoundingClientRect().height >= 44) continue;
+            if (r.height < 44) small.push(`${el.tagName}:${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 24)}(${Math.round(r.height)}px)`);
           }
         }
         return {
-          overflow, sidebar, small, h1: document.querySelector('h1')?.textContent ?? '',
+          overflow: Math.max(overflow, sheet ? sheet.scrollWidth - sheet.clientWidth : 0), sidebar, small, h1: (sheet ?? document).querySelector('h1')?.textContent ?? '',
           headerSafe: !mobile || headerControls.every((rect) => rect.top >= safeTop - 1),
           headerTargets: !mobile || headerControls.every((rect) => rect.width >= 44 && rect.height >= 44),
           brandFits: !mobile || !brand || !badge || brand.right <= badge.left + 1,
@@ -247,7 +266,7 @@ for (const device of DEVICES) {
         };
       }, { mobile: device.width < 1024, safeTop: device.safeTop, safeBottom: device.safeBottom });
       if (check.overflow > 1) problems.push(`${route}: rolagem horizontal de ${check.overflow}px`);
-      if (check.sidebar > 0) problems.push(`${route}: sidebar/menu encontrado`);
+      if (!check.sidebar) problems.push(`${route}: posição ou visibilidade da barra lateral incorreta`);
       if (check.small.length > 0) problems.push(`${route}: alvos pequenos ${check.small.slice(0, 4).join(', ')}`);
       if (!check.h1) problems.push(`${route}: sem título (h1)`);
       if (!check.headerSafe) problems.push(`${route}: controle do header sob a status bar`);
@@ -296,13 +315,14 @@ test('skip link focado aparece abaixo da safe area superior', async () => {
   await ctx.close();
 });
 
-test('celular: barra inferior com Falar no centro; desktop: navegação no topo (sem barra inferior)', async () => {
+test('celular: barra inferior sem voz; desktop: navegação lateral (sem barra inferior)', async () => {
   const mobile = await authedContext(390);
   const m = await mobile.newPage();
   await open(m, '/app');
   const bottom = m.getByRole('navigation', { name: 'Navegação inferior' });
   assert.ok(await bottom.isVisible());
-  assert.deepStrictEqual((await bottom.innerText()).split(/\s+/).filter(Boolean), ['Início', 'Clientes', 'Falar', 'Estoque', 'Conta']);
+  assert.equal(await m.getByRole('button', { name: /Falar|microfone/i }).count(), 0);
+  assert.deepStrictEqual((await bottom.innerText()).split(/\s+/).filter(Boolean), ['Início', 'Clientes', 'Estoque', 'Conta']);
   // Atalhos grandes da Home continuam visíveis (a barra não substitui a Home)
   for (const label of ['Nova venda', 'Receber pagamento', 'Novo cliente', 'Nova mercadoria', 'Emprestar dinheiro', 'Nova troca']) {
     assert.ok(await m.getByRole('link', { name: new RegExp(label) }).isVisible(), label);
@@ -312,16 +332,165 @@ test('celular: barra inferior com Falar no centro; desktop: navegação no topo 
   const desk = await authedContext(1440);
   const d = await desk.newPage();
   await open(d, '/app');
+  assert.equal(await d.getByRole('button', { name: /Falar|microfone/i }).count(), 0);
   assert.ok(await d.getByRole('navigation', { name: 'Principal' }).isVisible());
   assert.strictEqual(await d.getByRole('navigation', { name: 'Navegação inferior' }).isVisible(), false);
   await desk.close();
 });
 
+test('Menu em 1023 px e preferência em 1024 px', async () => {
+  const ctx = await authedContext(1023, 768);
+  const page = await ctx.newPage();
+  await open(page, '/app/estoque');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  await menu.click();
+  const drawer = page.getByRole('dialog', { name: 'Menu' });
+  await drawer.getByRole('link', { name: 'Pendências' }).waitFor();
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+  await menu.click();
+  await page.mouse.click(780, 210);
+  await drawer.waitFor({ state: 'hidden' });
+  await menu.click();
+  await drawer.getByRole('link', { name: 'Clientes' }).click();
+  await page.waitForURL('**/app/clientes');
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const expand = page.getByRole('button', { name: 'Expandir menu' });
+  await expand.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('aside').evaluate((el) => el.clientWidth), 247);
+  await page.getByRole('button', { name: 'Recolher menu' }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await expand.waitFor();
+  assert.ok(await page.locator('main').evaluate((el) => el.clientWidth > 1340));
+  await ctx.close();
+});
+
+for (const width of [1440, 390]) {
+  test(`Seiko em ${width}px: ficha, histórico do navegador, foco e atualização sem recarga`, async () => {
+    const ctx = await authedContext(width);
+    const page = await ctx.newPage();
+    await open(page, '/app/estoque');
+    const search = page.getByRole('searchbox');
+    await search.fill('Seiko');
+    await page.getByRole('tab', { name: 'Todos' }).click();
+    if (width === 1440 && SHOTS) {
+      const collapse = page.getByRole('button', { name: 'Recolher menu' });
+      await collapse.waitFor();
+      await page.screenshot({ path: path.join(SHOTS, 'estoque-aberto.png') });
+      await collapse.click();
+      await page.screenshot({ path: path.join(SHOTS, 'estoque-recolhido.png') });
+      await page.getByRole('button', { name: 'Expandir menu' }).click();
+    }
+    const link = page.getByRole('link', { name: 'Seiko Presage' });
+    await link.scrollIntoViewIfNeeded();
+    const y = await page.evaluate(() => scrollY);
+    await link.press('Enter');
+    const sheet = page.getByRole('dialog', { name: /Seiko Presage/ });
+    await sheet.waitFor();
+    await page.goBack();
+    await sheet.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Seiko Presage');
+    await page.goForward();
+    await sheet.waitFor();
+    const photo = sheet.getByRole('img', { name: 'Foto da mercadoria' });
+    await photo.evaluate((img) => (img as HTMLImageElement).decode());
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'mercadoria-' + width + '.png') });
+    await sheet.getByRole('button', { name: 'Custos' }).click();
+    await sheet.getByText('R$ 1.850').filter({ visible: true }).first().waitFor();
+    await sheet.getByRole('button', { name: 'Dados' }).click();
+    const price = sheet.getByLabel('Preço de venda sugerido');
+    const amount = width === 1440 ? '2650' : '2750';
+    await price.fill(amount);
+    page.once('dialog', (d) => d.dismiss());
+    await sheet.getByRole('button', { name: 'Cancelar' }).click();
+    assert.equal(await price.inputValue(), amount);
+    await page.keyboard.press('Tab');
+    assert.ok(await sheet.evaluate((el) => el.contains(document.activeElement)));
+    assert.equal(await price.inputValue(), amount);
+    if (width === 390) {
+      await page.setViewportSize({ width, height: 480 });
+      await sheet.getByLabel('Observações').fill('Revisado');
+      await page.waitForFunction(() => document.querySelector('dialog[open] footer')!.getBoundingClientRect().bottom <= innerHeight + 1);
+      await page.setViewportSize({ width, height: 844 });
+    }
+    await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    await page.getByText(width === 1440 ? 'R$ 2.650' : 'R$ 2.750', { exact: true }).waitFor();
+    assert.equal(await search.inputValue(), 'Seiko');
+    assert.equal(await page.getByRole('tab', { name: 'Todos' }).getAttribute('aria-selected'), 'true');
+    assert.ok(Math.abs(y - await page.evaluate(() => scrollY)) < 4);
+    await page.getByRole('link', { name: 'Seiko Prospex' }).click();
+    await page.getByRole('dialog', { name: /Prospex/ }).waitFor();
+    await page.reload();
+    await page.getByRole('dialog', { name: /Prospex/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+    assert.equal(new URL(page.url()).pathname, '/app/estoque');
+    await ctx.close();
+  });
+}
+
+test('reservar preserva o rascunho e a busca recebe o foco quando a mercadoria sai do filtro', async () => {
+  const ctx = await authedContext(1280);
+  const page = await ctx.newPage();
+  await open(page, '/app/estoque');
+  const search = page.getByRole('searchbox');
+  await search.fill('Prospex');
+  const link = page.getByRole('link', { name: 'Seiko Prospex' });
+  await link.click();
+  const sheet = page.getByRole('dialog');
+  const price = sheet.getByLabel('Preço de venda sugerido');
+  await price.fill('3300');
+  await sheet.getByRole('radio', { name: 'Reservado' }).click();
+  await sheet.locator('header').getByText('Reservado', { exact: true }).waitFor();
+  assert.equal(await price.inputValue(), '3300');
+  assert.equal(await sheet.getByRole('link', { name: 'Vender' }).count(), 0);
+  page.once('dialog', (d) => d.accept());
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await link.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.activeElement?.matches('input[type=search]'));
+  assert.equal(await search.inputValue(), 'Prospex');
+  await page.getByRole('tab', { name: 'Reservados' }).click();
+  await link.click();
+  await price.waitFor();
+  assert.notEqual(await price.inputValue(), '3300');
+  await sheet.getByRole('radio', { name: 'Disponível' }).click();
+  await sheet.getByRole('link', { name: 'Vender' }).waitFor();
+  await ctx.close();
+});
+
+test('Mercadoria nova: validação, erro do servidor, envio duplo e vendido somente para consulta', async () => {
+  const ctx = await authedContext(1280);
+  const page = await ctx.newPage();
+  await open(page, '/app/estoque/novo');
+  const sheet = page.getByRole('dialog');
+  await sheet.getByLabel('Nome / descrição').fill('Orient Azul');
+  const save = sheet.getByRole('button', { name: 'Salvar mercadoria' });
+  await save.click();
+  assert.ok(await sheet.getByLabel('Valor de compra').evaluate((input) => input.matches(':invalid')));
+  await sheet.getByLabel('Valor de compra').fill('800');
+  await sheet.getByLabel('IMEI').fill('123');
+  await save.click();
+  await sheet.getByRole('alert').getByText(/IMEI/).or(sheet.getByText(/IMEI deve/)).first().waitFor();
+  assert.equal(await sheet.getByLabel('Nome / descrição').inputValue(), 'Orient Azul');
+  await sheet.getByLabel('IMEI').clear();
+  await save.dblclick();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('link', { name: 'Orient Azul' }).waitFor();
+  assert.equal((await user.client.from('items').select('id').eq('name', 'Orient Azul')).data?.length, 1);
+  await open(page, `/app/estoque/${ids.iphone}/editar`);
+  assert.equal(await sheet.getByRole('button', { name: /Salvar alterações|Vender/ }).count(), 0);
+  await ctx.close();
+});
+
 test('clicando: Nova venda → Carlos → Samsung → 1500 → 500 no Pix + 2×500 → Venda registrada', async () => {
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
-  await open(page, '/app/vendas/nova');
-  await page.getByRole('button', { name: /Carlos Alberto/ }).click();
+  await open(page, `/app/clientes/${ids.carlos}`);
+  await page.getByRole('dialog').getByRole('link', { name: 'Nova venda' }).click();
   await page.getByRole('button', { name: /Samsung A54/ }).click();
   await page.getByLabel(/Por quanto vendeu/).fill('1500');
   await page.getByRole('button', { name: 'Continuar' }).click();
@@ -356,25 +525,6 @@ test('clicando: Receber → Carlos com 2 dívidas → escolhe empréstimo → 50
   await ctx.close();
 });
 
-test('voz na tela do cliente: painel mostra o contexto e responde sobre ele (texto como fallback do microfone)', async () => {
-  const ctx = await authedContext(390);
-  const page = await ctx.newPage();
-  await open(page, `/app/clientes/${ids.carlos}`);
-  await page.getByRole('button', { name: 'Falar', exact: true }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Falar' });
-  await dialog.waitFor();
-  assert.ok(await dialog.getByText('Sobre: Carlos Alberto').isVisible());
-  await dialog.getByRole('button', { name: /Prefere digitar/ }).click();
-  await dialog.getByLabel('O que aconteceu?').fill('Quanto ele me deve?');
-  await dialog.getByRole('button', { name: 'Enviar' }).click();
-  await dialog.getByText(/Carlos Alberto deve/).waitFor({ timeout: 30000 });
-  const text = await dialog.innerText();
-  assert.ok(!/STT|LLM|RPC|Structured/.test(text), 'sem termos técnicos');
-  await page.keyboard.press('Escape');
-  assert.strictEqual(await dialog.isVisible(), false);
-  await ctx.close();
-});
-
 test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; custo pendente é informado', async () => {
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
@@ -386,7 +536,8 @@ test('avulsos na tela: Home avisa; cliente avulso vinculado ao Carlos some; cust
   await page.getByRole('button', { name: 'Vincular a um cliente' }).click();
   await page.getByRole('button', { name: /Carlos Alberto/ }).click();
   await page.getByRole('button', { name: 'Vincular', exact: true }).click();
-  await page.waitForURL((url) => url.pathname === `/app/clientes/${ids.carlos}`, { timeout: 15000 });
+  await page.waitForURL((url) => url.searchParams.get('ficha') === `/app/clientes/${ids.carlos}`, { timeout: 15000 });
+  await page.getByRole('button', { name: 'Histórico' }).click();
   await page.getByText('Venda — Caixa de som').waitFor({ timeout: 15000 });
 
   await open(page, '/app/estoque?filtro=revisar');
@@ -402,6 +553,7 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   const page = await ctx.newPage();
   await open(page, '/app/configuracoes');
   await page.getByRole('link', { name: /Tipos de mercadoria/ }).click();
+  await page.getByRole('link', { name: 'Novo tipo' }).click();
   await page.getByLabel('Nome do tipo').fill('Pulseira teste');
   await page.getByRole('button', { name: 'Cadastrar tipo' }).click();
   await page.getByRole('heading', { name: 'Pulseira teste' }).waitFor();
@@ -440,8 +592,14 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   await page.getByLabel('Taxa de serviço (%)').fill('15');
   await page.getByLabel('Valor de venda').fill('2.600');
   await page.getByRole('button', { name: 'Salvar pedido' }).click();
-  await page.waitForURL((url) => /^\/app\/compras\/[0-9a-f-]{36}$/.test(url.pathname), { timeout: 15000 });
+  await page.waitForURL((url) => /^\/app\/compras\/[0-9a-f-]{36}$/.test(url.searchParams.get('ficha') ?? ''), { timeout: 15000 });
   await page.getByRole('heading', { name: 'Mercadorias' }).waitFor();
+  if (SHOTS) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('heading', { name: 'Mercadorias' }).evaluate((h) => h.scrollIntoView());
+    await page.screenshot({ path: path.join(SHOTS, 'compra-varios-itens.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
   assert.strictEqual(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'entrada só depois de concluído');
 
   await page.getByRole('radio', { name: 'Concluído' }).click();
@@ -452,8 +610,10 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   await page.getByText('Entrada no estoque feita.').waitFor({ timeout: 15000 });
   assert.strictEqual(await page.getByRole('link', { name: 'Editar pedido' }).count(), 0);
   await page.getByRole('link', { name: 'Ver no estoque' }).first().click();
+  await page.getByRole('button', { name: 'Histórico' }).click();
   await page.getByText(/Comprado no/).waitFor({ timeout: 15000 });
-  for (const text of ['R$ 841,23', 'R$ 87,50', 'R$ 47,95', 'R$ 149,84', 'R$ 1.126,52']) assert.ok(await page.getByText(text).first().isVisible(), text);
+  await page.getByRole('button', { name: 'Custos' }).click();
+  for (const text of ['R$ 841,23', 'R$ 87,50', 'R$ 47,95', 'R$ 149,84', 'R$ 1.126,52']) assert.ok(await page.getByRole('dialog').getByText(text).filter({ visible: true }).first().isVisible(), text);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-item.png'), fullPage: true });
   await open(page, '/app/compras');
   await page.getByText('No estoque').waitFor();
@@ -467,7 +627,8 @@ test('Usuários: cria com senha provisória, a pessoa entra e vê os dados da lo
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
   await open(page, '/app/usuarios');
-  await page.getByLabel('Nome').fill('Vendedor Novo');
+  await page.getByRole('link', { name: 'Novo usuário' }).click();
+  await page.getByRole('dialog').getByLabel('Nome').fill('Vendedor Novo');
   await page.getByLabel('E-mail').fill(email);
   await page.getByLabel('Senha provisória').fill(password);
   await page.getByRole('button', { name: 'Criar usuário' }).click();
@@ -484,6 +645,7 @@ test('Usuários: cria com senha provisória, a pessoa entra e vê os dados da lo
   await open(p, '/app/clientes');
   assert.ok(await p.getByText('Carlos Alberto').first().isVisible(), 'vê o cliente cadastrado pelo colega');
 
+  await page.getByRole('link', { name: /Vendedor Novo/ }).click();
   await page.getByRole('button', { name: 'Desativar' }).click();
   await page.getByRole('button', { name: 'Confirmar desativação' }).click();
   await page.getByText('Desativado', { exact: true }).waitFor({ timeout: 15000 });
@@ -496,6 +658,62 @@ test('Usuários: cria com senha provisória, a pessoa entra e vê os dados da lo
   await p.getByRole('button', { name: 'Entrar' }).click();
   await p.getByText(/Seu acesso está desativado/).waitFor({ timeout: 15000 });
   await other.close();
+  await ctx.close();
+});
+
+test('troca sem volta e consulta de negócio com acesso ao cliente', async () => {
+  const ctx = await authedContext(1280);
+  const page = await ctx.newPage();
+  await open(page, `/app/trocas/nova?cliente=${ids.carlos}`);
+  const sheet = page.getByRole('dialog');
+  const next = sheet.getByRole('button', { name: 'Continuar' });
+  await sheet.getByRole('button', { name: /Seiko 5 Sports/ }).click();
+  await next.click();
+  await sheet.getByLabel('Mercadoria recebida').fill('Casio Duro');
+  await sheet.getByLabel('Valor negociado').fill('1550');
+  await next.click();
+  await next.click();
+  await sheet.getByRole('button', { name: 'Salvar troca' }).click();
+  await sheet.getByRole('heading', { name: 'Troca registrada' }).waitFor();
+  await open(page, '/app/negocios');
+  const firstDeal = page.locator('.record-link').first();
+  const href = await firstDeal.getAttribute('href');
+  assert.ok(href?.startsWith('/app/negocios/'));
+  await firstDeal.click();
+  await sheet.getByRole('link', { name: 'Ver cliente' }).waitFor();
+  await open(page, href!);
+  await sheet.getByRole('link', { name: 'Ver cliente' }).click();
+  await sheet.getByRole('link', { name: 'Nova venda' }).waitFor();
+  await ctx.close();
+});
+
+test('empréstimo abre contrato sem barra lateral na impressão', async () => {
+  const ctx = await authedContext(1280);
+  const page = await ctx.newPage();
+  await open(page, `/app/emprestimos/novo?cliente=${ids.carlos}`);
+  const sheet = page.getByRole('dialog');
+  await sheet.getByLabel('Valor emprestado').fill('1000');
+  await sheet.getByLabel(/Taxa sobre o valor/).fill('10');
+  await sheet.getByLabel('Quantidade de parcelas').fill('2');
+  await sheet.getByRole('button', { name: 'Revisar e confirmar' }).click();
+  await sheet.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await sheet.getByRole('link', { name: /Ver contrato/ }).click();
+  await page.waitForURL(/\/contrato/);
+  await page.emulateMedia({ media: 'print' });
+  await page.locator('aside').waitFor({ state: 'hidden' });
+  await ctx.close();
+});
+
+test('Conta permite editar e salvar o perfil', async () => {
+  const ctx = await authedContext(390);
+  const page = await ctx.newPage();
+  await open(page, '/app/conta');
+  await page.getByRole('link', { name: 'Editar perfil' }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByLabel('Nome').fill('Ana Teste');
+  await sheet.getByRole('button', { name: 'Salvar dados' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByText('Ana Teste', { exact: true }).first().waitFor();
   await ctx.close();
 });
 
@@ -539,6 +757,7 @@ test('cookie de sessão inválido volta ao login sem loop e é removido', async 
 
 test('encerra navegador', async () => {
   await browser?.close();
+  if (ids.photo) await user.client.storage.from('item-photos').remove([ids.photo]);
 });
 
 run(`UI: TELAS, RESPONSIVIDADE E FLUXOS NO NAVEGADOR (${BASE})`);

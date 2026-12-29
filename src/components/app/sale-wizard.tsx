@@ -1,5 +1,6 @@
 'use client';
-// Nova venda manual. Monta a entrada de createSaleAction, que vira o MESMO DealCommand da voz
+import { useDialog } from '@/components/ui/responsive-dialog';
+// Nova venda manual. Monta a entrada de createSaleAction, que vira um DealCommand
 // (DealCommand → executor → balanço → RPC atômica). Nada de regra financeira nova aqui.
 import { useState } from 'react';
 import { createSaleAction } from '@/app/actions/deals';
@@ -31,6 +32,7 @@ export function SaleWizard({
 }) {
   const initialCustomer = customers.find((c) => c.id === initialCustomerId) ?? null;
   const initialItem = items.find((i) => i.id === initialItemId) ?? null;
+  const dialog = useDialog();
   const [step, setStep] = useState(initialCustomer ? (initialItem ? 3 : 2) : 1);
   const [customer, setCustomer] = useState<CustomerOption | null>(initialCustomer);
   const [item, setItem] = useState<ItemOption | null>(initialItem);
@@ -92,6 +94,8 @@ export function SaleWizard({
       setError(res.error ?? 'Não consegui salvar a venda. Nada foi gravado.');
       return;
     }
+    dialog.clean();
+    dialog.refresh();
     setDone(true);
   };
 
@@ -114,9 +118,16 @@ export function SaleWizard({
     );
   }
 
+  const summary = <>
+    <p>{customer?.name ?? 'Escolha o cliente'}</p>
+    <p>{item?.name ?? 'Escolha a mercadoria'}</p>
+    <p className="text-xl font-semibold">{formatBRL(totalCents / 100)}</p>
+    {useCash && <p>Entrada de {formatBRL(parseMoneyInput(cash) ?? 0)}</p>}
+  </>;
+
   if (step === 1) {
     return (
-      <WizardStep step={1} total={TOTAL_STEPS} title="Para quem você vendeu?" onNext={() => setStep(2)} nextDisabled={!customer}>
+      <WizardStep summary={summary} step={1} total={TOTAL_STEPS} title="Para quem você vendeu?" onNext={() => setStep(2)} nextDisabled={!customer}>
         <CustomerPicker customers={customers} selectedId={customer?.id ?? null} onSelect={(c) => { setCustomer(c); setStep(2); }} />
       </WizardStep>
     );
@@ -124,7 +135,7 @@ export function SaleWizard({
 
   if (step === 2) {
     return (
-      <WizardStep step={2} total={TOTAL_STEPS} title="O que você vendeu?" onBack={() => setStep(1)} onNext={() => setStep(3)} nextDisabled={!item}>
+      <WizardStep summary={summary} step={2} total={TOTAL_STEPS} title="O que você vendeu?" onBack={() => setStep(1)} onNext={() => setStep(3)} nextDisabled={!item}>
         <ItemPicker
           items={items}
           allowUnstocked
@@ -141,7 +152,7 @@ export function SaleWizard({
 
   if (step === 3) {
     return (
-      <WizardStep step={3} total={TOTAL_STEPS} title="Valor da venda" onBack={() => setStep(2)} onNext={() => setStep(4)} nextDisabled={totalCents <= 0}>
+      <WizardStep summary={summary} step={3} total={TOTAL_STEPS} title="Valor da venda" onBack={() => setStep(2)} onNext={() => setStep(4)} nextDisabled={totalCents <= 0}>
         <MoneyField label={`Por quanto vendeu ${item?.name ?? ''}?`} required value={total} onChange={setTotal} autoFocus />
         {item ? (
           <p className="tabular text-base text-slate-400">
@@ -161,7 +172,7 @@ export function SaleWizard({
 
   if (step === 4) {
     return (
-      <WizardStep step={4} total={TOTAL_STEPS} title="Como ele pagou?" onBack={() => setStep(3)} onNext={() => setStep(5)} nextDisabled={!!paymentProblem}>
+      <WizardStep summary={summary} step={4} total={TOTAL_STEPS} title="Como ele pagou?" onBack={() => setStep(3)} onNext={() => setStep(5)} nextDisabled={!!paymentProblem}>
         <p className="text-base text-slate-400">Pode marcar mais de um.</p>
         <div className="grid gap-2">
           <Toggle checked={useCash} onChange={setUseCash} label="Dinheiro / Pix" />
@@ -193,7 +204,7 @@ export function SaleWizard({
   }
 
   return (
-    <WizardStep step={5} total={TOTAL_STEPS} title="Confere e salva" onBack={() => setStep(4)} onNext={save} nextLabel="Salvar venda" loading={saving} nextDisabled={!!paymentProblem}>
+    <WizardStep summary={summary} step={5} total={TOTAL_STEPS} title="Confere e salva" onBack={() => setStep(4)} onNext={save} nextLabel="Salvar venda" loading={saving} nextDisabled={!!paymentProblem}>
       <Card>
         <Row label="Cliente" value={customer?.name} />
         <Row label="Mercadoria" value={item?.name} />

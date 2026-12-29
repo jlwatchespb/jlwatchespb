@@ -194,7 +194,7 @@ export async function resolveItemCost(
   supabase: SupabaseClient,
   itemId: string,
   acquisitionCost: number,
-  source: 'manual' | 'voice' = 'manual'
+  source: 'manual' = 'manual'
 ): Promise<{ ok: true; deals: Array<{ dealId: string; recognizedProfit: number }> } | { ok: false; error: string }> {
   if (!(acquisitionCost >= 0) || !Number.isFinite(acquisitionCost)) return { ok: false, error: 'Informe quanto você pagou.' };
   const { data, error } = await supabase.rpc('resolve_item_cost', {

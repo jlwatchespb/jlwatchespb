@@ -1,0 +1,131 @@
+import { requireSession } from '@/lib/auth/session';
+import { getProfile, getStoreSettings, listDeals } from '@/lib/domain/app-data';
+import { listItemTypes } from '@/lib/domain/item-types';
+import { formatBRL, formatDate } from '@/lib/format';
+import { isSheet } from '@/components/ui/sheet-path';
+import { DialogHeader } from '@/components/ui/responsive-dialog';
+import { ButtonLink } from '@/components/ui/button';
+import { Row } from '@/components/ui/layout';
+import { FeedbackForm } from '@/components/app/account-privacy-actions';
+import { ProfileForm, PasswordForm, StoreForm } from '@/components/app/account-forms';
+import { MemberCard, NewMemberForm } from '@/components/app/team-panel';
+import { ItemTypeEditor } from '@/components/app/item-types-panel';
+import Customer from './customer';
+import NewCustomer from './new-customer';
+import Item from './item';
+import NewItem from './new-item';
+import Purchase from './purchase';
+import NewPurchase from './new-purchase';
+import EditPurchase from './edit-purchase';
+import Loan from './loan';
+import NewLoan from './new-loan';
+import Sale from './sale';
+import Trade from './trade';
+import Receive from './receive';
+
+// Apenas a ficha solicitada atravessa a fronteira servidor/cliente.
+export async function loadSheet(href: string) {
+  if (typeof href !== 'string' || !isSheet(href.split(/[?#]/)[0])) return null;
+  const url = new URL(href, 'https://internal.invalid');
+  const [, , module, id, edit] = url.pathname.split('/');
+  const query = Object.fromEntries(url.searchParams);
+  const props = { params: Promise.resolve({ id }), searchParams: Promise.resolve(query) };
+  switch (module) {
+    case 'estoque':
+      return id === 'novo' ? NewItem(props) : Item(props);
+    case 'clientes':
+      return id === 'novo' ? NewCustomer(props) : Customer({ ...props, confirm: query.confirmar === '1', edit: !!edit });
+    case 'compras':
+      return id === 'nova' ? NewPurchase() : edit ? EditPurchase(props) : Purchase(props);
+    case 'emprestimos':
+      return id === 'novo' ? NewLoan(props) : Loan(props);
+    case 'vendas':
+      return Sale(props);
+    case 'trocas':
+      return Trade(props);
+    case 'receber':
+      return Receive(props);
+    case 'negocios': {
+      const { supabase } = await requireSession();
+      const [deal] = await listDeals(supabase, id);
+      if (!deal) return null;
+      return (
+        <>
+          <DialogHeader title={deal.title} subtitle={deal.typeLabel + ' · ' + formatDate(deal.date)} />
+          <Row label="Cliente" value={deal.customerName} />
+          <Row label="Total" value={formatBRL(deal.totalValue)} strong />
+          {deal.received > 0 && <Row label="Recebido" value={formatBRL(deal.received)} />}
+          {deal.toReceive > 0 && <Row label="A receber" value={formatBRL(deal.toReceive)} tone="amber" />}
+          {deal.paid > 0 && <Row label="Pago" value={formatBRL(deal.paid)} />}
+          {deal.toPay > 0 && <Row label="A pagar" value={formatBRL(deal.toPay)} tone="rose" />}
+          <ButtonLink className="mt-4" href={`/app/clientes/${deal.customerId}`}>
+            Ver cliente
+          </ButtonLink>
+        </>
+      );
+    }
+    case 'conta': {
+      const { supabase, user } = await requireSession();
+      if (id === 'senha')
+        return (
+          <>
+            <DialogHeader title="Alterar senha" />
+            <PasswordForm />
+          </>
+        );
+      if (id === 'feedback')
+        return (
+          <>
+            <DialogHeader title="Enviar relato" />
+            <FeedbackForm />
+          </>
+        );
+      if (id === 'loja')
+        return (
+          <>
+            <DialogHeader title="Dados da loja" />
+            <StoreForm {...await getStoreSettings(supabase)} />
+          </>
+        );
+      const profile = await getProfile(supabase, user.id, user.email ?? '');
+      return (
+        <>
+          <DialogHeader title="Seus dados" />
+          <ProfileForm fullName={profile.fullName} phone={profile.phone} />
+        </>
+      );
+    }
+    case 'configuracoes': {
+      const { supabase } = await requireSession();
+      const type = edit === 'novo' ? undefined : (await listItemTypes(supabase)).find((t) => t.code === edit);
+      if (!type && edit !== 'novo') return null;
+      return (
+        <>
+          <DialogHeader title={type ? 'Editar tipo' : 'Novo tipo'} />
+          <ItemTypeEditor type={type} />
+        </>
+      );
+    }
+    case 'usuarios': {
+      const { supabase, user } = await requireSession();
+      if (id === 'novo')
+        return (
+          <>
+            <DialogHeader title="Novo usuário" />
+            <NewMemberForm />
+          </>
+        );
+      const { data, error } = await supabase.from('profiles').select('id, full_name, email, is_active').eq('id', id).maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      return (
+        <>
+          <DialogHeader title="Usuário" />
+          <MemberCard member={{ id, fullName: data.full_name || 'Usuário', email: data.email, active: data.is_active, self: id === user.id }} />
+        </>
+      );
+    }
+    default:
+      return null;
+  }
+}

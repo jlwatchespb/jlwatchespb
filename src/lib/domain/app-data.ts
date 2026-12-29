@@ -209,7 +209,7 @@ export interface CustomerListItem {
   document: string | null;
   owes: number;
   overdue: number;
-  /** Criado pela voz sem cadastro: pode ser vinculado a outro cliente ou confirmado. */
+  /** Cliente avulso: pode ser vinculado a outro cliente ou confirmado. */
   isProvisional: boolean;
 }
 
@@ -488,15 +488,15 @@ export interface DealCardView {
   toPay: number;
 }
 
-export async function listDeals(supabase: SupabaseClient,): Promise<DealCardView[]> {
-  const { data, error } = await supabase
+export async function listDeals(supabase: SupabaseClient, dealId?: string): Promise<DealCardView[]> {
+  const query = supabase
     .from('deals')
     .select(
       'id, deal_type, deal_date, created_at, total_value, customer_id, customers(name), deal_items(direction, items(name)), ' +
         'receivables(balance), payables(balance), cash_movements(direction, amount, reversal_of)'
-    )
-    .order('created_at', { ascending: false })
-    .limit(LIST_LIMIT);
+    );
+  // Uma ficha por link direto pode ser anterior à janela de resultados da lista.
+  const { data, error } = await (dealId ? query.eq('id', dealId) : query.order('created_at', { ascending: false }).limit(LIST_LIMIT));
   if (error) throw new Error(`Falha ao consultar negócios: ${error.message}`);
 
   type Row = {
@@ -663,7 +663,7 @@ export interface ReviewCounts {
   costPending: number;
 }
 
-/** O que a voz registrou como avulso ou sem custo e o usuário ainda pode completar. */
+/** Registros avulsos ou sem custo para completar. */
 export async function getReviewCounts(supabase: SupabaseClient,): Promise<ReviewCounts> {
   const count = async (table: 'customers' | 'items', column: 'is_provisional' | 'cost_pending') => {
     const { count: n } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq(column, true);

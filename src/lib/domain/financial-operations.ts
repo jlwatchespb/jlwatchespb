@@ -6,7 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AdjustmentType, PaymentMethodType } from '@/types/deal-command';
 
-export type OperationSource = 'voice' | 'manual';
+export type OperationSource = 'manual';
 
 export interface SettlementRequest {
   kind: 'payment' | 'adjustment';

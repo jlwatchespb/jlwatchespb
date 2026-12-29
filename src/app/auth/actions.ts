@@ -111,11 +111,6 @@ export async function updateProfileAction(prevState: AuthState | null, formData:
 
 export async function signOutAction(): Promise<void> {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (user) {
-    // Conversa de voz pendente não sobrevive ao logout
-    await supabase.from('conversation_context').delete().eq('user_id', user.id);
-  }
   await supabase.auth.signOut();
   redirect('/login');
 }

@@ -1,0 +1,18 @@
+import { DialogHeader } from '@/components/ui/responsive-dialog';
+import { requireSession } from '@/lib/auth/session';
+import { listPurchases } from '@/lib/domain/purchases';
+import { listItemTypes } from '@/lib/domain/item-types';
+import { todayISO } from '@/lib/domain/loan-plan';
+import { PurchaseForm } from '@/components/app/purchase-form';
+import { purchaseSuggestions } from '../compras/suggestions';
+
+export default async function NewPurchasePage() {
+  const { supabase } = await requireSession();
+  const [recent, types] = await Promise.all([listPurchases(supabase, 20), listItemTypes(supabase)]);
+  return (
+    <div>
+      <DialogHeader title="Nova compra" />
+      <PurchaseForm types={types} suggestions={purchaseSuggestions(recent)} today={todayISO()} />
+    </div>
+  );
+}

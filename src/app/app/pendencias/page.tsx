@@ -15,13 +15,13 @@ export default async function PendingPage() {
   const total = provisionalCustomers.length + costPending.length + provisionalItems.length;
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div>
       <PageHeader title="Para completar" back="/app" subtitle="Você pode continuar vendendo e recebendo normalmente." />
       <p className="mb-5 text-base text-slate-300">{total ? `${total} ${total === 1 ? 'tarefa' : 'tarefas'} para revisar` : 'Tudo em dia por aqui.'}</p>
 
       <section id="custos" className="mb-6 scroll-mt-20">
         <h2 className="mb-2 text-lg font-semibold text-white">Informar custo · {costPending.length}</h2>
-        <div className="grid gap-2">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {costPending.map((item) => <PendingLink key={item.id} href={`/app/estoque/${item.id}`} title={item.name} detail="Falta informar quanto custou. O lucro da venda está pendente." action="Informar custo" />)}
           {!costPending.length ? <Empty>Não há vendas esperando custo.</Empty> : null}
         </div>
@@ -29,7 +29,7 @@ export default async function PendingPage() {
 
       <section id="clientes" className="mb-6 scroll-mt-20">
         <h2 className="mb-2 text-lg font-semibold text-white">Clientes avulsos · {provisionalCustomers.length}</h2>
-        <div className="grid gap-2">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {provisionalCustomers.map((customer) => <PendingLink key={customer.id} href={`/app/clientes/${customer.id}`} title={customer.name} detail="Complete o cadastro ou vincule a um cliente existente." action="Revisar cliente" />)}
           {!provisionalCustomers.length ? <Empty>Não há clientes avulsos.</Empty> : null}
         </div>
@@ -37,7 +37,7 @@ export default async function PendingPage() {
 
       <section id="mercadorias" className="scroll-mt-20">
         <h2 className="mb-2 text-lg font-semibold text-white">Mercadorias avulsas · {provisionalItems.length}</h2>
-        <div className="grid gap-2">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {provisionalItems.map((item) => <PendingLink key={item.id} href={`/app/estoque/${item.id}`} title={item.name} detail="Vincule ao estoque ou confirme como mercadoria independente." action="Revisar mercadoria" />)}
           {!provisionalItems.length ? <Empty>Não há mercadorias avulsas.</Empty> : null}
         </div>

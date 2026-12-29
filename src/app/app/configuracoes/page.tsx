@@ -14,9 +14,9 @@ const SECTIONS = [
 export default async function SettingsPage() {
   await requireSession();
   return (
-    <div className="mx-auto max-w-xl">
+    <div>
       <PageHeader title="Configurações" back="/app/conta" />
-      <ul className="space-y-3">
+      <ul className="grid gap-4 md:grid-cols-2">
         {SECTIONS.map(({ href, icon: Icon, title, text }) => (
           <li key={href}>
             <Link href={href} className="flex min-h-16 items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">

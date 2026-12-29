@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Records, RecordLink, Cell } from '@/components/ui/records';
 import { Plus } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { listPurchases, purchaseItemName, purchaseStatusView, purchaseTotals } from '@/lib/domain/purchases';
@@ -22,39 +22,50 @@ export default async function PurchasesPage() {
         title="Compras"
         back="/app"
         subtitle={open.length > 0 ? `${open.length} em andamento · ${formatBRL(open.reduce((acc, p) => acc + p.totals.cost, 0))}` : undefined}
-        action={<ButtonLink href="/app/compras/nova" size="sm"><Plus className="h-5 w-5" aria-hidden /> Nova</ButtonLink>}
+        action={
+          <ButtonLink href="/app/compras/nova" size="sm">
+            <Plus className="h-5 w-5" aria-hidden /> Nova
+          </ButtonLink>
+        }
       />
       {purchases.length === 0 ? (
-        <EmptyState title="Nenhuma compra ainda." text="Registre um pedido de importação com todas as mercadorias dele, de qualquer país. Quando chegar, você dá entrada no estoque com os custos já calculados.">
+        <EmptyState
+          title="Nenhuma compra ainda."
+          text="Registre um pedido de importação com todas as mercadorias dele, de qualquer país. Quando chegar, você dá entrada no estoque com os custos já calculados."
+        >
           <ButtonLink href="/app/compras/nova">Registrar compra</ButtonLink>
         </EmptyState>
       ) : (
-        <ul className="grid gap-3 md:grid-cols-2">
+        <Records label="Lista de compras" columns={['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Situação']}>
           {purchases.map((p) => {
             const view = purchaseStatusView(p.status);
             const late = !p.stockedAt && !['cancelada', 'concluida'].includes(p.status) && !!p.expectedOn && p.expectedOn < today;
             return (
-              <li key={p.id}>
-                <Link href={`/app/compras/${p.id}`} className="block h-full rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
-                  <span className="flex items-start justify-between gap-3">
-                    <span className="min-w-0">
-                      <span className="block text-lg font-semibold text-white">Pedido {p.number}</span>
-                      <span className="block truncate text-sm text-slate-400">{[formatDate(p.orderedOn), p.originCountry, p.origin].filter(Boolean).join(' · ')}</span>
-                    </span>
-                    <Badge tone={view.tone}>{p.stockedAt ? 'No estoque' : view.label}</Badge>
+              <tr key={p.id}>
+                <Cell label="Pedido">
+                  <RecordLink href={`/app/compras/${p.id}`}>Pedido {p.number}</RecordLink>
+                  <small className="line-clamp-1">{p.items.map(purchaseItemName).join(', ')}</small>
+                </Cell>
+                <Cell label="Data">{formatDate(p.orderedOn)}</Cell>
+                <Cell label="Origem">{[p.originCountry, p.origin].filter(Boolean).join(' · ')}</Cell>
+                <Cell label="Unidades">{p.totals.units}</Cell>
+                <Cell label="Custo total">{formatBRL(p.totals.cost)}</Cell>
+                <Cell label="Entrega">
+                  <span className={late ? 'text-rose-300' : ''}>
+                    {p.stockedAt || p.status === 'concluida'
+                      ? `Recebido em ${formatDate(p.receivedOn)}`
+                      : p.expectedOn
+                        ? `${late ? 'Atrasado' : 'Previsto'} · ${formatDate(p.expectedOn)}`
+                        : 'Sem previsão'}
                   </span>
-                  <span className="mt-3 block truncate text-base text-slate-200">{p.items.map(purchaseItemName).join(', ')}</span>
-                  <span className="mt-2 flex items-baseline justify-between gap-3">
-                    <span className={`text-sm ${late ? 'text-rose-300' : 'text-slate-400'}`}>
-                      {p.stockedAt || p.status === 'concluida' ? `Recebido em ${formatDate(p.receivedOn)}` : p.expectedOn ? `${late ? 'Atrasado: previsto' : 'Previsto'} para ${formatDate(p.expectedOn)}` : 'Sem previsão'}
-                    </span>
-                    <span className="tabular shrink-0 text-base font-semibold text-white">{p.totals.units} un. · {formatBRL(p.totals.cost)}</span>
-                  </span>
-                </Link>
-              </li>
+                </Cell>
+                <Cell label="Situação">
+                  <Badge tone={view.tone}>{p.stockedAt ? 'No estoque' : view.label}</Badge>
+                </Cell>
+              </tr>
             );
           })}
-        </ul>
+        </Records>
       )}
     </div>
   );

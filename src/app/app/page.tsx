@@ -1,4 +1,3 @@
-// Home = central operacional: indicadores, FALAR e ações rápidas. Sem sidebar.
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -6,7 +5,6 @@ import { Landmark, Package, Receipt, Users } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { getDashboard, getProfile, getReviewCounts } from '@/lib/domain/app-data';
 import { firstName, formatBRL } from '@/lib/format';
-import { HomeVoiceButton } from '@/components/app/home-voice';
 import { QuickActionsGrid } from '@/components/app/quick-actions-grid';
 import { OnboardingCard } from '@/components/app/onboarding-card';
 import { Stat } from '@/components/ui/layout';
@@ -16,7 +14,9 @@ export const metadata: Metadata = { title: 'Início' };
 export default async function HomePage() {
   const { supabase, user } = await requireSession();
   const [profile, indicators, review, customers, items, sales] = await Promise.all([
-    getProfile(supabase, user.id, user.email ?? ''), getDashboard(supabase), getReviewCounts(supabase),
+    getProfile(supabase, user.id, user.email ?? ''),
+    getDashboard(supabase),
+    getReviewCounts(supabase),
     supabase.from('customers').select('id', { count: 'exact', head: true }),
     supabase.from('items').select('id', { count: 'exact', head: true }),
     supabase.from('deals').select('id', { count: 'exact', head: true }).eq('deal_type', 'venda'),
@@ -28,12 +28,6 @@ export default async function HomePage() {
   return (
     <div>
       <h1 className="text-2xl font-bold text-white">{name ? `Olá, ${name}` : 'Olá'}</h1>
-      <OnboardingCard hasCustomer={(customers.count ?? 0) > 0} hasItem={(items.count ?? 0) > 0} hasSale={(sales.count ?? 0) > 0} />
-
-      <section aria-label="Falar" className="mt-6 rounded-3xl border border-emerald-500/20 bg-emerald-500/4 p-5">
-        <HomeVoiceButton />
-      </section>
-
       <section aria-label="Resumo" className="mt-7 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Link href="/app/clientes" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
           <Stat label="A receber" value={money(indicators?.naRua)} tone="amber" />
@@ -50,33 +44,61 @@ export default async function HomePage() {
       </section>
       {!indicators ? <p className="mt-2 text-sm text-slate-500">Não consegui carregar o resumo agora.</p> : null}
 
-      <section aria-labelledby="quick-actions-title" className="mt-7">
-        <h2 id="quick-actions-title" className="mb-3 text-lg font-semibold text-white">O que você quer fazer?</h2>
-        <QuickActionsGrid />
-      </section>
+      <OnboardingCard hasCustomer={(customers.count ?? 0) > 0} hasItem={(items.count ?? 0) > 0} hasSale={(sales.count ?? 0) > 0} />
 
-      
-      {reviewTotal > 0 ? (
-        <section aria-label="Para completar" className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-base font-semibold text-amber-100">Para completar depois · {reviewTotal}</p>
-            <Link href="/app/pendencias" className="inline-flex min-h-11 items-center text-sm font-semibold text-amber-200 underline underline-offset-4">Ver todas</Link>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {review.provisionalCustomers > 0 ? (
-              <Link href="/app/clientes?filtro=avulsos" className="inline-flex min-h-11 items-center rounded-xl bg-white/6 px-3 text-base text-white hover:bg-white/10">
-                {review.provisionalCustomers} {review.provisionalCustomers === 1 ? 'cliente avulso' : 'clientes avulsos'}
-              </Link>
-            ) : null}
-            {review.costPending > 0 ? <Link href="/app/pendencias#custos" className="inline-flex min-h-11 items-center rounded-xl bg-white/6 px-3 text-base text-white hover:bg-white/10">{review.costPending} {review.costPending === 1 ? 'venda sem custo' : 'vendas sem custo'}</Link> : null}
-            {review.provisionalItems > 0 ? <Link href="/app/pendencias#mercadorias" className="inline-flex min-h-11 items-center rounded-xl bg-white/6 px-3 text-base text-white hover:bg-white/10">{review.provisionalItems} {review.provisionalItems === 1 ? 'mercadoria avulsa' : 'mercadorias avulsas'}</Link> : null}
-          </div>
-          {review.costPending > 0 ? <p className="mt-2 text-sm text-amber-100/80">O lucro dessas vendas entra no “Ganhei este mês” quando você informar o custo.</p> : null}
+      <div className={reviewTotal ? 'lg:grid lg:grid-cols-[2fr_1fr] lg:gap-6' : ''}>
+        <section aria-labelledby="quick-actions-title" className="mt-7">
+          <h2 id="quick-actions-title" className="mb-3 text-lg font-semibold text-white">
+            O que você quer fazer?
+          </h2>
+          <QuickActionsGrid />
         </section>
-      ) : null}
 
-      <h2 className="mb-3 mt-7 text-lg font-semibold text-white">Consultar</h2>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {reviewTotal > 0 ? (
+          <section aria-label="Para completar" className="mt-4 lg:mt-7 self-start rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-base font-semibold text-amber-100">Para completar depois · {reviewTotal}</p>
+              <Link
+                href="/app/pendencias"
+                className="inline-flex min-h-11 items-center text-sm font-semibold text-amber-200 underline underline-offset-4"
+              >
+                Ver todas
+              </Link>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {review.provisionalCustomers > 0 ? (
+                <Link
+                  href="/app/clientes?filtro=avulsos"
+                  className="inline-flex min-h-11 items-center rounded-xl bg-white/6 px-3 text-base text-white hover:bg-white/10"
+                >
+                  {review.provisionalCustomers} {review.provisionalCustomers === 1 ? 'cliente avulso' : 'clientes avulsos'}
+                </Link>
+              ) : null}
+              {review.costPending > 0 ? (
+                <Link
+                  href="/app/pendencias#custos"
+                  className="inline-flex min-h-11 items-center rounded-xl bg-white/6 px-3 text-base text-white hover:bg-white/10"
+                >
+                  {review.costPending} {review.costPending === 1 ? 'venda sem custo' : 'vendas sem custo'}
+                </Link>
+              ) : null}
+              {review.provisionalItems > 0 ? (
+                <Link
+                  href="/app/pendencias#mercadorias"
+                  className="inline-flex min-h-11 items-center rounded-xl bg-white/6 px-3 text-base text-white hover:bg-white/10"
+                >
+                  {review.provisionalItems} {review.provisionalItems === 1 ? 'mercadoria avulsa' : 'mercadorias avulsas'}
+                </Link>
+              ) : null}
+            </div>
+            {review.costPending > 0 ? (
+              <p className="mt-2 text-sm text-amber-100/80">O lucro dessas vendas entra no “Ganhei este mês” quando você informar o custo.</p>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
+      <h2 className="mb-3 mt-7 lg:hidden text-lg font-semibold text-white">Consultar</h2>
+      <div className="grid grid-cols-2 gap-3 lg:hidden">
         <SmallShortcut href="/app/clientes" icon={<Users className="h-6 w-6" aria-hidden />} label="Clientes" />
         <SmallShortcut href="/app/estoque" icon={<Package className="h-6 w-6" aria-hidden />} label="Estoque" />
         <SmallShortcut href="/app/negocios" icon={<Receipt className="h-6 w-6" aria-hidden />} label="Negócios" />

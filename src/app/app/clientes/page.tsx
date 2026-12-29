@@ -5,7 +5,6 @@ import { listCustomers } from '@/lib/domain/app-data';
 import { CustomerList } from '@/components/app/customer-list';
 import { EmptyState, PageHeader } from '@/components/ui/layout';
 import { ButtonLink } from '@/components/ui/button';
-import { VoiceButton } from '@/components/voice/voice-provider';
 
 export const metadata: Metadata = { title: 'Clientes' };
 
@@ -18,6 +17,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     <div>
       <PageHeader
         title="Clientes"
+        subtitle={`${customers.length} ${customers.length === 1 ? 'cliente' : 'clientes'}`}
         back="/app"
         action={
           <ButtonLink href="/app/clientes/novo" size="sm">
@@ -26,9 +26,8 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
         }
       />
       {customers.length === 0 ? (
-        <EmptyState title="Nenhum cliente ainda." text="Cadastre seu primeiro cliente ou fale:" example="Vendi o iPhone 13 pro Carlos por 3 mil.">
+        <EmptyState title="Nenhum cliente ainda." text="Cadastre seu primeiro cliente.">
           <ButtonLink href="/app/clientes/novo">Cadastrar</ButtonLink>
-          <VoiceButton />
         </EmptyState>
       ) : (
         <CustomerList customers={customers} initialFilter={initialFilter} />

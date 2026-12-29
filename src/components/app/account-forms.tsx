@@ -1,56 +1,52 @@
 'use client';
 // Formulários da Conta: dados do perfil, alterar senha e sair.
-import { useActionState, useTransition } from 'react';
+import { useAccountSave } from './use-account-save';
+import { DialogFooter } from '@/components/ui/responsive-dialog';
+import { useTransition } from 'react';
 import { LogOut } from 'lucide-react';
-import { signOutAction, updatePasswordAction, updateProfileAction, type AuthState } from '@/app/auth/actions';
+import { signOutAction, updatePasswordAction, updateProfileAction } from '@/app/auth/actions';
 import { updateStoreAction } from '@/app/actions/team';
 import { Alert } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
 import { TextField } from '@/components/ui/form';
 
 export function ProfileForm({ fullName, phone }: { fullName: string; phone: string | null }) {
-  const [state, action, pending] = useActionState<AuthState | null, FormData>(updateProfileAction, null);
+  const { state, submit, pending } = useAccountSave(updateProfileAction);
   return (
-    <form action={action} className="space-y-4">
+    <form id="account-form" onSubmit={submit} className="space-y-4">
       <TextField label="Nome" name="fullName" required defaultValue={fullName} autoComplete="name" />
       <TextField label="Telefone" name="phone" type="tel" defaultValue={phone ?? ''} autoComplete="tel" />
       {state?.error ? <Alert>{state.error}</Alert> : null}
       {state?.success ? <Alert tone="success">{state.message}</Alert> : null}
-      <Button type="submit" variant="secondary" className="w-full" loading={pending}>
-        Salvar dados
-      </Button>
+      <DialogFooter><Button type="submit" form="account-form" loading={pending}>{pending ? 'Salvando…' : 'Salvar dados'}</Button></DialogFooter>
     </form>
   );
 }
 
 export function StoreForm({ name, document, address, phone }: { name: string; document: string | null; address: string | null; phone: string | null }) {
-  const [state, action, pending] = useActionState<AuthState | null, FormData>(updateStoreAction, null);
+  const { state, submit, pending } = useAccountSave(updateStoreAction);
   return (
-    <form action={action} className="space-y-4">
+    <form id="account-form" onSubmit={submit} className="space-y-4">
       <TextField label="Nome da loja" name="name" required maxLength={120} defaultValue={name} autoComplete="organization" />
       <TextField label="CPF/CNPJ" name="document" defaultValue={document ?? ''} inputMode="numeric" />
       <TextField label="Endereço" name="address" maxLength={300} defaultValue={address ?? ''} autoComplete="street-address" />
       <TextField label="Telefone" name="phone" type="tel" defaultValue={phone ?? ''} autoComplete="tel" />
       {state?.error ? <Alert>{state.error}</Alert> : null}
       {state?.success ? <Alert tone="success">{state.message}</Alert> : null}
-      <Button type="submit" variant="secondary" className="w-full" loading={pending}>
-        Salvar dados da loja
-      </Button>
+      <DialogFooter><Button type="submit" form="account-form" loading={pending}>{pending ? 'Salvando…' : 'Salvar dados da loja'}</Button></DialogFooter>
     </form>
   );
 }
 
 export function PasswordForm() {
-  const [state, action, pending] = useActionState<AuthState | null, FormData>(updatePasswordAction, null);
+  const { state, submit, pending } = useAccountSave(updatePasswordAction);
   return (
-    <form action={action} className="space-y-4">
+    <form id="account-form" onSubmit={submit} className="space-y-4">
       <TextField label="Nova senha" name="password" type="password" required minLength={8} autoComplete="new-password" hint="Mínimo 8 caracteres" />
       <TextField label="Repita a nova senha" name="confirm" type="password" required minLength={8} autoComplete="new-password" />
       {state?.error ? <Alert>{state.error}</Alert> : null}
       {state?.success ? <Alert tone="success">{state.message}</Alert> : null}
-      <Button type="submit" variant="secondary" className="w-full" loading={pending}>
-        Alterar senha
-      </Button>
+      <DialogFooter><Button type="submit" form="account-form" loading={pending}>{pending ? 'Salvando…' : 'Alterar senha'}</Button></DialogFooter>
     </form>
   );
 }

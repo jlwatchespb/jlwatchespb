@@ -6,7 +6,6 @@ import { formatBRL } from '@/lib/format';
 import { StockList } from '@/components/app/stock-list';
 import { EmptyState, PageHeader } from '@/components/ui/layout';
 import { ButtonLink } from '@/components/ui/button';
-import { VoiceButton } from '@/components/voice/voice-provider';
 
 export const metadata: Metadata = { title: 'Estoque' };
 
@@ -24,22 +23,21 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         subtitle={items.length > 0 ? `${inStock.length} em estoque · ${formatBRL(totalCost)} em mercadoria` : undefined}
         action={
           <div className="flex gap-2">
-            <ButtonLink href="/app/compras" size="sm" variant="secondary">
+            <ButtonLink href="/app/compras" size="sm" variant="secondary" className="hidden sm:inline-flex">
               <Plane className="h-5 w-5" aria-hidden /> Compras
             </ButtonLink>
-            <ButtonLink href="/app/estoque/novo" size="sm">
-              <Plus className="h-5 w-5" aria-hidden /> Nova
+            <ButtonLink href="/app/estoque/novo" size="sm" aria-label="Nova mercadoria">
+              <Plus className="h-5 w-5" aria-hidden /> Nova<span className="hidden sm:inline">mercadoria</span>
             </ButtonLink>
           </div>
         }
       />
       {items.length === 0 ? (
-        <EmptyState title="Nenhuma mercadoria ainda." text="Cadastre sua primeira mercadoria ou fale:" example="Comprei um iPhone 13 por dois mil.">
+        <EmptyState title="Nenhuma mercadoria ainda." text="Cadastre sua primeira mercadoria.">
           <ButtonLink href="/app/estoque/novo">Cadastrar</ButtonLink>
-          <VoiceButton />
         </EmptyState>
       ) : (
-        <StockList items={items} initialFilter={filtro === 'revisar' ? 'revisar' : 'disponiveis'} />
+        <StockList items={items} initialFilter={filtro === 'revisar' || filtro === 'reservados' || filtro === 'vendidos' || filtro === 'todos' ? filtro : 'disponiveis'} />
       )}
     </div>
   );

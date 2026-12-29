@@ -2,7 +2,7 @@
 // Novo empréstimo: a prévia usa a MESMA função de cálculo que grava (planLoan), e o banco confere de novo.
 // Antes de salvar, confirmação manual com emprestado / juros / total / parcelas.
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
 import { createLoanAction } from '@/app/actions/loans';
 import type { CustomerOption } from '@/lib/domain/app-data';
 import { planLoan } from '@/lib/domain/loan-plan';
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Choice, DateField, MoneyField, TextAreaField, TextField } from '@/components/ui/form';
 
 export function LoanForm({ customers, today, initialCustomerId }: { customers: CustomerOption[]; today: string; initialCustomerId?: string }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [customer, setCustomer] = useState<CustomerOption | null>(customers.find((c) => c.id === initialCustomerId) ?? null);
   const [pickCustomer, setPickCustomer] = useState(!customer);
   const [principal, setPrincipal] = useState('');
@@ -52,7 +52,7 @@ export function LoanForm({ customers, today, initialCustomerId }: { customers: C
   const each = plan?.ok ? uniformInstallment(plan.terms.installmentCents) : null;
 
   const save = async () => {
-    if (!customer || !plan?.ok) return;
+    if (saving || !customer || !plan?.ok) return;
     setSaving(true);
     setError(null);
     const res = await createLoanAction({
@@ -74,8 +74,7 @@ export function LoanForm({ customers, today, initialCustomerId }: { customers: C
       setConfirming(false);
       return;
     }
-    router.push(`/app/emprestimos/${res.loanContractId}?novo=1`);
-    router.refresh();
+    dialog.onSaved('Empréstimo registrado.', `/app/emprestimos/${res.loanContractId}?novo=1`);
   };
 
   return (
@@ -167,15 +166,15 @@ export function LoanForm({ customers, today, initialCustomerId }: { customers: C
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Corrigir
             </Button>
-            <Button onClick={save} loading={saving}>
+            <DialogFooter cancel={false}><Button onClick={save} loading={saving}>
               Confirmar
-            </Button>
+            </Button></DialogFooter>
           </div>
         </div>
       ) : (
-        <Button size="lg" className="w-full" disabled={!customer || !plan?.ok} onClick={() => setConfirming(true)}>
+        <DialogFooter><Button size="lg" className="w-full" disabled={!customer || !plan?.ok} onClick={() => setConfirming(true)}>
           Revisar e confirmar
-        </Button>
+        </Button></DialogFooter>
       )}
     </div>
   );

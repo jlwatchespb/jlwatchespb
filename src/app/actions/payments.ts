@@ -10,7 +10,7 @@ import { applySettlement, rescheduleInstallment } from '@/lib/domain/financial-o
 import { PaymentMethod, AdjustmentType } from '@/types/domain';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
 import { renegotiateInstallments } from '@/lib/domain/financial-operations';
-import { reverseAndDescribe } from '@/lib/ai/orchestrator';
+import { reverseAndDescribe } from '@/lib/domain/reverse';
 import { formatBRL } from '@/lib/format';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -200,7 +200,7 @@ export async function receivePaymentAction(input: ReceivePaymentInput): Promise<
 export async function undoSettlementAction(settlementId: string): Promise<{ ok: boolean; message: string }> {
   const session = await actionSession();
   if (!session) return { ok: false, message: NOT_AUTHENTICATED };
-  const outcome = await reverseAndDescribe(session.supabase as unknown as SupabaseClient, settlementId, undefined, 'Desfazer pela tela', 'manual');
+  const outcome = await reverseAndDescribe(session.supabase as unknown as SupabaseClient, settlementId, undefined, 'Desfazer pela tela');
   return { ok: outcome.success, message: outcome.humanResponse };
 }
 

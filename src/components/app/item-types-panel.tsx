@@ -3,7 +3,8 @@
 import { useState, useTransition } from 'react';
 import { saveItemTypeAction, setItemTypeActiveAction } from '@/app/actions/item-types';
 import { ITEM_TYPE_FIELDS, type ItemType, type ItemTypeField } from '@/lib/domain/item-types';
-import { Button } from '@/components/ui/button';
+import { DialogFooter, useDialog } from '@/components/ui/responsive-dialog';
+import { Button, ButtonLink } from '@/components/ui/button';
 import { TextField } from '@/components/ui/form';
 import { Alert, Badge, Card } from '@/components/ui/layout';
 
@@ -15,21 +16,41 @@ function TypeForm({ initial, submitLabel, onSaved }: { initial?: ItemType; submi
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const save = () => startTransition(async () => {
-    setError(null);
-    try {
-      const res = await saveItemTypeAction({ name, fields }, initial?.code);
-      if (!res.ok) return setError(res.error);
-      if (!initial) { setName(''); setFields([]); }
-      onSaved(name.trim());
-    } catch {
-      setError(OFFLINE);
-    }
-  });
+  const save = () =>
+    startTransition(async () => {
+      setError(null);
+      try {
+        const res = await saveItemTypeAction({ name, fields }, initial?.code);
+        if (!res.ok) return setError(res.error);
+        if (!initial) {
+          setName('');
+          setFields([]);
+        }
+        onSaved(name.trim());
+      } catch {
+        setError(OFFLINE);
+      }
+    });
 
   return (
-    <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <TextField label="Nome do tipo" required maxLength={40} autoComplete="off" placeholder="Pulseira" value={name} onChange={(e) => setName(e.target.value)} />
+    <form
+      id="type-form"
+      noValidate
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <TextField
+        label="Nome do tipo"
+        required
+        maxLength={40}
+        autoComplete="off"
+        placeholder="Pulseira"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
       <fieldset>
         <legend className="mb-1.5 text-sm font-medium text-slate-300">Campos extras no cadastro da mercadoria</legend>
         <div className="flex flex-wrap gap-x-5">
@@ -47,51 +68,55 @@ function TypeForm({ initial, submitLabel, onSaved }: { initial?: ItemType; submi
         </div>
       </fieldset>
       {error ? <Alert>{error}</Alert> : null}
-      <Button type="submit" className="w-full" loading={pending}>{submitLabel}</Button>
+      <DialogFooter>
+        <Button form="type-form" type="submit" loading={pending}>
+          {pending ? 'Salvando…' : submitLabel}
+        </Button>
+      </DialogFooter>
     </form>
   );
 }
 
-export function NewItemTypeForm() {
-  const [saved, setSaved] = useState<string | null>(null);
+export function ItemTypeCard({ type }: { type: ItemType }) {
+  const fields = ITEM_TYPE_FIELDS.filter((f) => type.fields.includes(f.value)).map((f) => f.label);
   return (
-    <div className="space-y-4">
-      <TypeForm submitLabel="Cadastrar tipo" onSaved={setSaved} />
-      {saved ? <Alert tone="success">Tipo “{saved}” cadastrado.</Alert> : null}
-    </div>
+    <Card>
+      <h3 className="font-semibold">
+        {type.name} {!type.active && <Badge>Desativado</Badge>}
+      </h3>
+      <p className="mt-1 text-sm text-slate-400">{fields.join(', ') || 'Sem campos extras'}</p>
+      <ButtonLink variant="secondary" size="sm" className="mt-3" href={`/app/configuracoes/tipos/${type.code}`}>
+        Editar {type.name}
+      </ButtonLink>
+    </Card>
   );
 }
 
-export function ItemTypeCard({ type }: { type: ItemType }) {
-  const [editing, setEditing] = useState(false);
+export function ItemTypeEditor({ type }: { type?: ItemType }) {
+  const { onSaved } = useDialog();
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const toggle = () => startTransition(async () => {
-    setError(null);
-    try {
-      const res = await setItemTypeActiveAction(type.code, !type.active);
-      if (!res.ok) setError(res.error);
-    } catch {
-      setError(OFFLINE);
-    }
-  });
-  const fields = ITEM_TYPE_FIELDS.filter((f) => type.fields.includes(f.value)).map((f) => f.label);
-
+  const toggle = () =>
+    startTransition(async () => {
+      if (!type) return;
+      setError(null);
+      try {
+        const res = await setItemTypeActiveAction(type.code, !type.active);
+        if (!res.ok) setError(res.error);
+        else onSaved(type.active ? 'Tipo desativado.' : 'Tipo ativado.');
+      } catch {
+        setError(OFFLINE);
+      }
+    });
   return (
-    <Card className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-lg font-semibold text-white [overflow-wrap:anywhere]">{type.name}</h3>
-          {fields.length > 0 ? <p className="text-sm text-slate-400">{fields.join(', ')}</p> : null}
-        </div>
-        {type.active ? null : <Badge>Desativado</Badge>}
-      </div>
-      {editing ? <TypeForm initial={type} submitLabel="Salvar tipo" onSaved={() => setEditing(false)} /> : null}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="sm" aria-label={`${editing ? 'Cancelar edição de' : 'Editar'} ${type.name}`} onClick={() => setEditing(!editing)}>{editing ? 'Cancelar' : 'Editar'}</Button>
-        <Button variant="ghost" size="sm" loading={pending} aria-label={`${type.active ? 'Desativar' : 'Ativar'} ${type.name}`} onClick={toggle}>{type.active ? 'Desativar' : 'Ativar'}</Button>
-      </div>
-      {error ? <Alert>{error}</Alert> : null}
-    </Card>
+    <div className="space-y-4">
+      <TypeForm initial={type} submitLabel={type ? 'Salvar tipo' : 'Cadastrar tipo'} onSaved={(name) => onSaved(`Tipo “${name}” salvo.`)} />
+      {type && (
+        <Button variant="secondary" loading={pending} onClick={toggle}>
+          {type.active ? 'Desativar' : 'Ativar'} {type.name}
+        </Button>
+      )}
+      {error && <Alert>{error}</Alert>}
+    </div>
   );
 }

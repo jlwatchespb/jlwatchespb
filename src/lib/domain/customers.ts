@@ -119,7 +119,7 @@ export async function updateCustomer(
 }
 
 /**
- * Vincula um cliente AVULSO (criado pela voz) a um cadastro existente: negócios, dívidas, empréstimos e
+ * Vincula um cliente AVULSO a um cadastro existente: negócios, dívidas, empréstimos e
  * pagamentos passam para o cadastro e o avulso some. Valores não mudam (RPC merge_provisional_customer).
  */
 export async function mergeProvisionalCustomer(

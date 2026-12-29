@@ -1,20 +1,3 @@
-import type { Metadata } from 'next';
-import { requireSession } from '@/lib/auth/session';
-import { listAvailableItemOptions, listCustomerOptions } from '@/lib/domain/app-data';
-import { listItemTypes } from '@/lib/domain/item-types';
-import { todayISO } from '@/lib/domain/loan-plan';
-import { TradeWizard } from '@/components/app/trade-wizard';
-import { PageHeader } from '@/components/ui/layout';
+import { legacySheet } from '@/app/app/_sheets/legacy';
 
-export const metadata: Metadata = { title: 'Nova troca' };
-
-export default async function NewTradePage({ searchParams }: { searchParams: Promise<{ cliente?: string }> }) {
-  const { supabase } = await requireSession();
-  const [{ cliente }, customers, items, types] = await Promise.all([searchParams, listCustomerOptions(supabase), listAvailableItemOptions(supabase), listItemTypes(supabase)]);
-  return (
-    <div className="mx-auto max-w-xl">
-      <PageHeader title="Nova troca" back="/app" />
-      <TradeWizard customers={customers} items={items} types={types} today={todayISO()} initialCustomerId={cliente} />
-    </div>
-  );
-}
+export default legacySheet('trocas/nova');

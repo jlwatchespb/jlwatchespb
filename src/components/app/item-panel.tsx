@@ -1,7 +1,7 @@
 'use client';
 // Custos agregados e status da mercadoria (tela de detalhe). Custo total = compra + custos (motor de CMV).
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog } from '@/components/ui/responsive-dialog';
 import { Plus, Trash2 } from 'lucide-react';
 import { addItemCostFormAction, removeItemCostAction, setItemStatusAction } from '@/app/actions/items';
 import { COST_CATEGORIES, costCategoryLabel } from '@/lib/domain/views';
@@ -18,7 +18,7 @@ interface Cost {
 }
 
 export function ItemCostsPanel({ itemId, acquisitionCost, costs, editable }: { itemId: string; acquisitionCost: number; costs: Cost[]; editable: boolean }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [adding, setAdding] = useState(false);
   const [category, setCategory] = useState('reparo');
   const [description, setDescription] = useState('');
@@ -43,7 +43,7 @@ export function ItemCostsPanel({ itemId, acquisitionCost, costs, editable }: { i
       setAdding(false);
       setAmount('');
       setDescription('');
-      router.refresh();
+      dialog.refresh();
     });
   };
 
@@ -51,7 +51,7 @@ export function ItemCostsPanel({ itemId, acquisitionCost, costs, editable }: { i
     startTransition(async () => {
       const res = await removeItemCostAction(costId);
       if (!res.ok) setError(res.error);
-      else router.refresh();
+      else dialog.refresh();
     });
 
   return (
@@ -109,20 +109,20 @@ export function ItemCostsPanel({ itemId, acquisitionCost, costs, editable }: { i
 }
 
 export function ItemStatusToggle({ itemId, status }: { itemId: string; status: 'disponivel' | 'reservado' }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="space-y-2">
+    <div aria-busy={pending} className="space-y-2">
       <Choice
         label="Situação"
         value={status}
         onChange={(next) => {
-          if (next === status) return;
+          if (pending || next === status) return;
           startTransition(async () => {
             const res = await setItemStatusAction(itemId, next);
             if (!res.ok) setError(res.error);
-            else router.refresh();
+            else dialog.refresh();
           });
         }}
         options={[

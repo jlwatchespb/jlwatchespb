@@ -261,28 +261,7 @@ export interface Adjustment {
   createdAt: string;
 }
 
-// --- 9. Inteligência Artificial e Voz ---
-export type ExecutionStatus =
-  | 'executed'
-  | 'requires_confirmation'
-  | 'rejected'
-  | 'failed';
-
-export interface AIInteraction {
-  id: UUID;
-  userId: UUID;
-  targetDealId?: UUID;
-  spokenText: string;
-  detectedIntent: string;
-  extractedEntities: Record<string, unknown>;
-  requiredConfirmation: boolean;
-  confirmationPrompt?: string;
-  executionStatus: ExecutionStatus;
-  latencyMs?: number;
-  createdAt: string;
-}
-
-// --- 10. Auditoria e Reversibilidade (Desfazer) ---
+// --- 9. Auditoria e Reversibilidade (Desfazer) ---
 export type ActionType =
   | 'CREATE_SALE'
   | 'CREATE_PURCHASE'

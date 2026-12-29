@@ -1,7 +1,7 @@
 'use client';
 // Status do pedido e entrada no estoque (liberada só quando o pedido está concluído).
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useDialog } from '@/components/ui/responsive-dialog';
 import { PackageCheck } from 'lucide-react';
 import { setPurchaseStatusAction, stockPurchaseAction } from '@/app/actions/purchases';
 import { PURCHASE_STATUSES, type PurchaseStatus } from '@/lib/domain/purchases';
@@ -13,7 +13,7 @@ import { Choice } from '@/components/ui/form';
 const OFFLINE = 'Sem conexão. Atualize a tela e confira antes de tentar de novo.';
 
 export function PurchasePanel({ id, status, units, cost, withoutTax, national }: { id: string; status: PurchaseStatus; units: number; cost: number; withoutTax: number; national: boolean }) {
-  const router = useRouter();
+  const dialog = useDialog();
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState<'stock' | 'cancel' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,13 +27,13 @@ export function PurchasePanel({ id, status, units, cost, withoutTax, national }:
       setError(OFFLINE);
     }
     setConfirming(null);
-    router.refresh();
+    dialog.refresh();
   });
   const change = (next: PurchaseStatus) => run(() => setPurchaseStatusAction(id, next));
   const pieces = units === 1 ? '1 unidade' : `${units} unidades`;
 
   return (
-    <div className="space-y-4">
+    <div data-immediate aria-busy={pending} className="space-y-4">
       <Choice
         label="Status do pedido"
         value={status}

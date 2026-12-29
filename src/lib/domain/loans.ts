@@ -1,5 +1,5 @@
 // src/lib/domain/loans.ts
-// Empréstimo com juros: formulário e voz passam pelo MESMO caminho
+// Empréstimo com juros: cadastro e cálculo das parcelas
 //   entrada → planLoan (termos + grade, domínio puro) → RPC create_loan_contract (atômica)
 // O banco confere juros, total e grade; pagamento, estorno e renegociação usam as RPCs de dívida já existentes.
 
@@ -12,7 +12,7 @@ export type { LoanPlan } from '@/lib/domain/loan-plan';
 
 export interface CreateLoanInput extends LoanPlanInput {
   customerId: string;
-  source: 'manual' | 'voice';
+  source: 'manual';
 }
 
 export function buildLoanPayload(input: CreateLoanInput, plan: Extract<LoanPlan, { ok: true }>) {
