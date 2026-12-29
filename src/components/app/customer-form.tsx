@@ -1,54 +1,23 @@
 'use client';
 // Cadastro/edição completa de cliente (pessoa física ou jurídica), com busca de CEP e de CNPJ.
 // Cadastro novo exige documento e, para empresa, cidade; um cadastro antigo incompleto pode ser editado como está.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Building2, Camera, FileText, IdCard, Mail, MapPin, Phone, Plus, Search, Trash2, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Building2, Camera, FileText, IdCard, Mail, Phone, Plus, Trash2, UserRound } from 'lucide-react';
 import { useRecordSection } from '@/components/ui/record-tabs';
 import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
 import { saveCustomerAction } from '@/app/actions/customers';
 import { REGISTRATION_INDICATORS, type CustomerRecord } from '@/lib/domain/customers';
-import { maskCep, maskPhone, STATES } from '@/lib/brazil';
-import { COUNTRIES, countryFlag, findCountry, joinPhone, splitPhone } from '@/lib/countries';
+import { joinPhone } from '@/lib/countries';
 import { cleanCnpj, cleanCpf, isValidCnpj, isValidCpf, maskCnpj, maskCpf, type PersonType } from '@/lib/document';
-import type { AddressResult, City, CompanyResult } from '@/lib/lookup';
+import type { CompanyResult } from '@/lib/lookup';
 import { shrinkImage } from '@/lib/shrink-image';
 import { createClient } from '@/lib/supabase/client';
 import { Alert } from '@/components/ui/layout';
-import { Button, ButtonLink, Spinner } from '@/components/ui/button';
-import { Field, SelectField, TextAreaField, TextField, useInvalid } from '@/components/ui/form';
-import { Select } from '@/components/ui/select';
+import { Button, ButtonLink } from '@/components/ui/button';
+import { SelectField, TextAreaField, TextField } from '@/components/ui/form';
+import { AddressFields, CardTitle, consult, FormCard, IconButton, masked, phoneDraft, PhoneField, StatusText, type Status } from '@/components/app/contact-fields';
 
 const PHOTO_BUCKET = 'item-photos';
-const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: c.name }));
-const PHONE_COUNTRIES = COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} +${c.dial}` }));
-
-interface PhoneDraft {
-  country: string;
-  number: string;
-}
-interface Status {
-  text: string;
-  tone?: 'warning' | 'busy';
-}
-
-const phoneDraft = (raw: string | null | undefined): PhoneDraft => {
-  const phone = splitPhone(raw);
-  return phone.country === 'BR' ? { ...phone, number: maskPhone(phone.number) || phone.number } : phone;
-};
-
-/** Aplica a máscara só quando se digita no fim: corrigir no meio não joga o cursor para o final. */
-const masked = (mask: (v: string) => string) => (e: { target: HTMLInputElement }) =>
-  e.target.selectionStart === e.target.value.length ? mask(e.target.value) : e.target.value;
-
-async function consult<T>(type: 'cep' | 'cnpj' | 'cidades', value: string): Promise<{ data: T } | { error: string }> {
-  try {
-    const res = await fetch(`/api/consulta/${type}/${value}`);
-    const body = await res.json();
-    return res.ok ? { data: body as T } : { error: body.error };
-  } catch {
-    return { error: 'Sem conexão. Preencha os dados à mão ou tente de novo.' };
-  }
-}
 
 export function CustomerForm({
   initial = {},
@@ -90,8 +59,6 @@ export function CustomerForm({
   const [photo, setPhoto] = useState<File | null>(null);
   const [preview, setPreview] = useState(photoUrl);
   const [photoRemoved, setPhotoRemoved] = useState(false);
-  const [cities, setCities] = useState<{ state: string; list: City[] | null } | null>(null);
-  const [cepStatus, setCepStatus] = useState<Status | null>(null);
   const [cnpjStatus, setCnpjStatus] = useState<Status | null>(null);
   const [checkDocument, setCheckDocument] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,20 +88,6 @@ export function CustomerForm({
           ? null
           : `${documentName} inválido. Confira os números.`;
 
-  // Cidades do estado escolhido
-  const cityState = national ? f.state : '';
-  useEffect(() => {
-    if (!cityState) return;
-    let live = true;
-    void consult<City[]>('cidades', cityState).then((res) => {
-      if (live) setCities({ state: cityState, list: 'data' in res && res.data.length ? res.data : null });
-    });
-    return () => {
-      live = false;
-    };
-  }, [cityState]);
-  const loadedCities = cities?.state === cityState ? cities : null;
-
   useEffect(
     () => () => {
       if (preview?.startsWith('blob:')) URL.revokeObjectURL(preview);
@@ -144,20 +97,6 @@ export function CustomerForm({
   useEffect(() => {
     if (error) alertRef.current?.scrollIntoView({ block: 'nearest' });
   }, [error]);
-
-  const searchCep = async (raw: string) => {
-    const cep = raw.replace(/\D/g, '');
-    if (cep.length !== 8) return setCepStatus({ text: 'Digite os 8 números do CEP.', tone: 'warning' });
-    setCepStatus({ text: 'Buscando endereço…', tone: 'busy' });
-    const res = await consult<AddressResult>('cep', cep);
-    // O CEP pode ter mudado enquanto a resposta não chegava
-    if (formRef.current?.querySelector<HTMLInputElement>('[name=postal_code]')?.value.replace(/\D/g, '') !== cep) return;
-    if ('error' in res) return setCepStatus({ text: res.error, tone: 'warning' });
-    const { street, district, ...place } = res.data;
-    // CEP único da cidade não traz rua nem bairro: mantém o que foi digitado
-    setF((c) => ({ ...c, ...place, street: street || c.street, district: district || c.district }));
-    setCepStatus({ text: street ? 'Endereço preenchido.' : 'Cidade preenchida. Complete a rua e o bairro.' });
-  };
 
   const searchCnpj = async (raw: string) => {
     const cnpj = cleanCnpj(raw);
@@ -171,7 +110,6 @@ export function CustomerForm({
     const filled = Object.fromEntries(Object.entries(data).filter(([, value]) => value));
     setF((c) => ({ ...c, ...filled, email: c.email || email }));
     setPhone((c) => (c.number || !found ? c : phoneDraft(found)));
-    setCepStatus(null);
     setCnpjStatus(situation && situation !== 'ATIVA' ? { text: `Dados preenchidos. Situação na Receita: ${situation.toLowerCase()}.`, tone: 'warning' } : { text: 'Dados preenchidos.' });
   };
 
@@ -181,13 +119,6 @@ export function CustomerForm({
     setCnpjStatus(null);
     if (company && national && !f.name.trim() && isValidCnpj(value) && cleanCnpj(value) !== cleanCnpj(f.document)) void searchCnpj(value);
   };
-  const changeCep = (value: string) => {
-    patch({ postal_code: value });
-    setCepStatus(null);
-    const digits = value.replace(/\D/g, '');
-    if (national && digits.length === 8 && digits !== f.postal_code.replace(/\D/g, '')) void searchCep(value);
-  };
-
   /** Caminho da foto nova; null = o envio falhou. */
   const uploadPhoto = async (file: File): Promise<string | null> => {
     try {
@@ -370,72 +301,14 @@ export function CustomerForm({
 
         <hr className="border-white/10" />
 
-        <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <SelectField
-            label="País"
-            value={f.country}
-            onChange={(country) => {
-              patch({ country, postal_code: '', state: '', city: '', city_code: '' });
-              setCepStatus(null);
-              setCnpjStatus(null);
-            }}
-            options={COUNTRY_OPTIONS}
-          />
-          <TextField
-            label={national ? 'CEP' : 'Código postal'}
-            name="postal_code"
-            inputMode={national ? 'numeric' : undefined}
-            value={f.postal_code}
-            onChange={(e) => changeCep(national ? masked(maskCep)(e) : e.target.value)}
-            onBlur={() => national && patch({ postal_code: maskCep(f.postal_code) })}
-            maxLength={20}
-            autoComplete="off"
-            placeholder={national ? '00000-000' : undefined}
-            hint={<StatusText status={cepStatus} />}
-            action={
-              national ? (
-                <IconButton label="Buscar CEP" busy={cepStatus?.tone === 'busy'} onClick={() => void searchCep(f.postal_code)}>
-                  <Search className="size-5" aria-hidden />
-                </IconButton>
-              ) : undefined
-            }
-          />
-          <div className="sm:col-span-2">
-            <TextField label="Endereço completo" icon={<MapPin />} value={f.street} onChange={set('street')} maxLength={300} autoComplete="off" placeholder="Rua, avenida…" />
-          </div>
-          <TextField label="Número" value={f.street_number} onChange={set('street_number')} maxLength={20} autoComplete="off" placeholder="123" />
-        </div>
-        <div className="grid grid-cols-2 items-start gap-4 lg:grid-cols-4">
-          {national ? (
-            <SelectField
-              label="Estado"
-              required={needsCity}
-              value={f.state}
-              onChange={(state) => patch({ state, city: '', city_code: '' })}
-              options={[{ value: '', label: 'Selecione…' }, ...STATES.map((s) => ({ value: s.code, label: s.name }))]}
-            />
-          ) : (
-            <TextField label="Estado / região" value={f.state} onChange={set('state')} maxLength={60} autoComplete="off" />
-          )}
-          {national && !(loadedCities && !loadedCities.list) ? (
-            <SelectField
-              label="Cidade"
-              required={needsCity}
-              disabled={!f.state}
-              value={f.city}
-              onChange={(city) => patch({ city, city_code: loadedCities?.list?.find((c) => c.name === city)?.code ?? '' })}
-              options={[
-                { value: '', label: !f.state ? 'Selecione o estado' : loadedCities ? 'Selecione…' : 'Carregando…' },
-                ...(f.city && !loadedCities?.list?.some((c) => c.name === f.city) ? [{ value: f.city, label: f.city }] : []),
-                ...(loadedCities?.list ?? []).map((c) => ({ value: c.name, label: c.name })),
-              ]}
-            />
-          ) : (
-            <TextField label="Cidade" required={needsCity} value={f.city} onChange={(e) => patch({ city: e.target.value, city_code: '' })} maxLength={100} autoComplete="off" />
-          )}
-          <TextField label="Bairro" value={f.district} onChange={set('district')} maxLength={100} autoComplete="off" placeholder="Bairro…" />
-          <TextField label="Complemento" value={f.complement} onChange={set('complement')} maxLength={100} autoComplete="off" placeholder="Ap, bloco…" />
-        </div>
+        <AddressFields
+          value={f}
+          cityRequired={needsCity}
+          onChange={(values) => {
+            patch(values);
+            if (values.country) setCnpjStatus(null);
+          }}
+        />
       </FormCard>
 
       <FormCard>
@@ -536,79 +409,5 @@ export function CustomerForm({
         </DialogFooter>
       )}
     </form>
-  );
-}
-
-function FormCard({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-2xl border border-white/10 bg-white/3 p-4 sm:p-5 ${className}`}>{children}</div>;
-}
-
-function CardTitle({ icon, text, children }: { icon: ReactNode; text?: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-white [&>svg]:size-5 [&>svg]:shrink-0">
-        {icon}
-        {children}
-      </h2>
-      {text ? <p className="mt-1 text-sm text-slate-400">{text}</p> : null}
-    </div>
-  );
-}
-
-function StatusText({ status }: { status: Status | null }) {
-  return (
-    <span role="status" className={status?.tone === 'warning' ? 'text-amber-200' : 'text-slate-400'}>
-      {status?.text}
-    </span>
-  );
-}
-
-function IconButton({ label, busy, onClick, children }: { label: string; busy: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" aria-label={label} data-tip={label} disabled={busy} onClick={onClick} className="grid size-11 place-items-center rounded-lg text-slate-300 hover:bg-white/8 hover:text-white">
-      {busy ? <Spinner /> : children}
-    </button>
-  );
-}
-
-/** Código do país + número. A lista mostra os nomes; fechada, aparece só a bandeira e o código. */
-function PhoneField({ id, label, value, onChange, required }: { id: string; label: string; value: PhoneDraft; onChange: (value: PhoneDraft) => void; required?: boolean }) {
-  const national = value.country === 'BR';
-  const check = useInvalid(value.number);
-  return (
-    <Field id={id} label={label} icon={<Phone />} error={check.message} required={required}>
-      <div className={`flex h-12 rounded-xl border bg-slate-900/80 focus-within:border-emerald-400 ${check.message ? 'border-rose-400' : 'border-white/10'}`}>
-        <Select
-          label={`Código do país: ${label}`}
-          value={value.country}
-          options={PHONE_COUNTRIES}
-          onChange={(country) => onChange({ country, number: country === 'BR' ? maskPhone(value.number) : value.number })}
-          display={
-            <span>
-              {countryFlag(value.country)} +{findCountry(value.country)?.dial}
-            </span>
-          }
-          wrapperClass="shrink-0"
-          className="h-full rounded-l-xl border-r border-white/10 pl-3 pr-2 text-base text-white hover:bg-white/5"
-          popoverClass="w-80"
-        />
-        <input
-          id={id}
-          type="tel"
-          inputMode="tel"
-          autoComplete="off"
-          required={required}
-          maxLength={24}
-          value={value.number}
-          onChange={(e) => onChange({ ...value, number: national ? masked(maskPhone)(e) : e.target.value })}
-          onBlur={() => national && value.number && onChange({ ...value, number: maskPhone(value.number) })}
-          onInvalid={check.onInvalid}
-          aria-invalid={check.message ? true : undefined}
-          aria-describedby={check.message ? `${id}-error` : undefined}
-          placeholder={national ? '(83) 99999-9999' : undefined}
-          className="min-w-0 flex-1 rounded-r-xl bg-transparent px-4 text-base text-white placeholder-slate-500"
-        />
-      </div>
-    </Field>
   );
 }

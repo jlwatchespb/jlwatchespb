@@ -118,6 +118,7 @@ export async function cleanupTestUsers(): Promise<void> {
     for (const table of ['deals', 'item_costs', 'items', 'customers']) await db.query(`DELETE FROM public.${table} WHERE user_id = ANY($1)`, [userIds]);
     await db.query('DELETE FROM public.purchases WHERE user_id = ANY($1) OR stocked_by = ANY($1)', [userIds]);
     for (const table of ['item_types', 'purchase_statuses']) await db.query(`DELETE FROM public.${table} WHERE name ILIKE '%teste'`);
+    await db.query("DELETE FROM public.suppliers WHERE title ILIKE '%teste' OR title IS NULL");
     await db.query('DELETE FROM public.profiles WHERE id = ANY($1)', [userIds]);
     await db.query('DELETE FROM auth.users WHERE id = ANY($1)', [userIds]);
     await db.query('COMMIT');

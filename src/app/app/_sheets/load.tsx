@@ -2,6 +2,7 @@ import { requireSession } from '@/lib/auth/session';
 import { getProfile, getStoreSettings, listDeals } from '@/lib/domain/app-data';
 import { listItemTypes } from '@/lib/domain/item-types';
 import { listPurchaseStatuses } from '@/lib/domain/purchase-statuses';
+import { listSuppliers, supplierName } from '@/lib/domain/suppliers';
 import { formatBRL, formatDate } from '@/lib/format';
 import { isSheet } from '@/components/ui/sheet-path';
 import { DialogHeader } from '@/components/ui/responsive-dialog';
@@ -12,6 +13,7 @@ import { ProfileForm, PasswordForm, StoreForm } from '@/components/app/account-f
 import { MemberCard, NewMemberForm } from '@/components/app/team-panel';
 import { ItemTypeEditor } from '@/components/app/item-types-panel';
 import { PurchaseStatusEditor } from '@/components/app/purchase-statuses-panel';
+import { SupplierEditor } from '@/components/app/suppliers-panel';
 import Customer from './customer';
 import NewCustomer from './new-customer';
 import Item from './item';
@@ -98,6 +100,16 @@ export async function loadSheet(href: string) {
     }
     case 'configuracoes': {
       const { supabase } = await requireSession();
+      if (id === 'fornecedores') {
+        const supplier = edit === 'novo' ? undefined : (await listSuppliers(supabase)).find((s) => s.id === edit);
+        if (!supplier && edit !== 'novo') return null;
+        return (
+          <>
+            <DialogHeader title={supplier ? supplierName(supplier) : 'Novo fornecedor'} />
+            <SupplierEditor supplier={supplier} />
+          </>
+        );
+      }
       if (id === 'status') {
         const status = edit === 'novo' ? undefined : (await listPurchaseStatuses(supabase)).find((s) => s.code === edit);
         if (!status && edit !== 'novo') return null;

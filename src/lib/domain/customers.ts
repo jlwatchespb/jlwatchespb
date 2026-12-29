@@ -58,13 +58,13 @@ export const REGISTRATION_INDICATORS = [
   { value: '9', label: 'Não contribuinte' },
 ];
 
-const clean = (v: string | null | undefined, max: number) => {
+export const clean = (v: string | null | undefined, max: number) => {
   const t = (v ?? '').trim();
   return t ? t.slice(0, max) : null;
 };
-const digitCount = (v: string) => v.replace(/\D/g, '').length;
+export const digitCount = (v: string) => v.replace(/\D/g, '').length;
 
-type AddressParts = Pick<CustomerData, 'country' | 'postal_code' | 'street' | 'street_number' | 'complement' | 'district' | 'city' | 'state'>;
+export type AddressParts = Pick<CustomerData, 'country' | 'postal_code' | 'street' | 'street_number' | 'complement' | 'district' | 'city' | 'state'>;
 
 /** "Rua A, 10 - Apto 2 - Centro, João Pessoa/PB - CEP 58000-000". Sem rua não há endereço para o contrato. */
 export function composeAddress(a: AddressParts): string | null {
@@ -73,6 +73,32 @@ export function composeAddress(a: AddressParts): string | null {
   const local = [[a.street, a.street_number].filter(Boolean).join(', '), a.complement, a.district].filter(Boolean).join(' - ');
   const code = a.postal_code && (a.country === 'BR' ? `CEP ${a.postal_code}` : a.postal_code);
   return [[local, place].filter(Boolean).join(', '), code, a.country === 'BR' ? null : findCountry(a.country)?.name].filter(Boolean).join(' - ');
+}
+
+export function validateAddress(input: Partial<AddressParts>): { ok: true; data: AddressParts } | { ok: false; error: string } {
+  const country = input.country || 'BR';
+  if (!findCountry(country)) return { ok: false, error: 'Escolha o país.' };
+  const national = country === 'BR';
+  let postal_code = clean(input.postal_code, 20);
+  if (postal_code && national) {
+    if (digitCount(postal_code) !== 8) return { ok: false, error: 'CEP deve ter 8 dígitos.' };
+    postal_code = maskCep(postal_code);
+  }
+  const state = clean(input.state, 60);
+  if (state && national && !isState(state)) return { ok: false, error: 'Escolha o estado.' };
+  return {
+    ok: true,
+    data: {
+      country,
+      postal_code,
+      street: clean(input.street, 300),
+      street_number: clean(input.street_number, 20),
+      complement: clean(input.complement, 100),
+      district: clean(input.district, 100),
+      city: clean(input.city, 100),
+      state,
+    },
+  };
 }
 
 /** `savedDocument`: documento que já estava gravado; cadastro antigo com dígito errado não trava as outras alterações. */
@@ -84,9 +110,10 @@ export function validateCustomerInput(
   const name = clean(input.name, 150);
   if (!name) return fail('Informe o nome do cliente.');
 
-  const country = input.country || 'BR';
-  if (!findCountry(country)) return fail('Escolha o país.');
-  const national = country === 'BR';
+  const address = validateAddress(input);
+  if (!address.ok) return address;
+  const parts = address.data;
+  const national = parts.country === 'BR';
 
   let document = clean(input.document, 30);
   const person_type: PersonType = input.person_type ?? (document && cleanCnpj(document).length === 14 ? 'juridica' : 'fisica');
@@ -116,13 +143,6 @@ export function validateCustomerInput(
   }
   if (extra_phones.length > 10) return fail('Cadastre até 10 telefones secundários.');
 
-  let postal_code = clean(input.postal_code, 20);
-  if (postal_code && national) {
-    if (digitCount(postal_code) !== 8) return fail('CEP deve ter 8 dígitos.');
-    postal_code = maskCep(postal_code);
-  }
-  const state = clean(input.state, 60);
-  if (state && national && !isState(state)) return fail('Escolha o estado.');
   const city_code = national ? clean(input.city_code, 10) : null;
   if (city_code && !/^\d{7}$/.test(city_code)) return fail('O código do município tem 7 dígitos.');
   const state_registration_indicator = input.state_registration_indicator || null;
@@ -130,16 +150,6 @@ export function validateCustomerInput(
   const photo_path = input.photo_path || null;
   if (photo_path && !/^clientes\/[0-9a-f-]{36}\.jpg$/.test(photo_path)) return fail('Foto inválida.');
 
-  const parts: AddressParts = {
-    country,
-    postal_code,
-    street: clean(input.street, 300),
-    street_number: clean(input.street_number, 20),
-    complement: clean(input.complement, 100),
-    district: clean(input.district, 100),
-    city: clean(input.city, 100),
-    state,
-  };
   return {
     ok: true,
     data: {

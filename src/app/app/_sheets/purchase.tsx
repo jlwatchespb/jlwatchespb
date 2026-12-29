@@ -12,6 +12,7 @@ import {
 } from '@/lib/domain/purchases';
 import { listItemTypes } from '@/lib/domain/item-types';
 import { listPurchaseStatuses } from '@/lib/domain/purchase-statuses';
+import { listSuppliers } from '@/lib/domain/suppliers';
 import { todayISO } from '@/lib/domain/loan-plan';
 import { findCurrency, formatCurrency } from '@/lib/currencies';
 import { formatBRL, formatDate } from '@/lib/format';
@@ -51,11 +52,11 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
   );
 
   if (isPurchaseEditable(purchase)) {
-    const [recent, types] = await Promise.all([listPurchases(supabase, 20), listItemTypes(supabase)]);
+    const [recent, types, suppliers] = await Promise.all([listPurchases(supabase, 20), listItemTypes(supabase), listSuppliers(supabase)]);
     return (
       <div>
         {header}
-        <PurchaseForm panel={panel} number={purchase.number} initial={purchase} types={types} suggestions={purchaseSuggestions(recent)} today={todayISO()} />
+        <PurchaseForm panel={panel} number={purchase.number} initial={purchase} types={types} suppliers={suppliers} suggestions={purchaseSuggestions(recent)} today={todayISO()} />
       </div>
     );
   }

@@ -182,7 +182,7 @@ function ResponsiveDialog({
   const reloading = useRef(false);
   const [version, setVersion] = useState(0);
   const [parent, setParent] = useState(false);
-  const small = /^\/app\/(conta|usuarios|configuracoes)/.test(route);
+  const small = /^\/app\/(conta|usuarios|configuracoes\/(tipos|status))/.test(route);
 
   // Fechar descarta o que não foi salvo, sem perguntar. Só espera um salvamento que já começou.
   const canLeave = useCallback(() => accepted.current || !dialog.current?.querySelector('[aria-busy=true]'), []);

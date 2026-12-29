@@ -7,6 +7,7 @@ import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
 import { ChevronDown, PackageSearch, Plus, Trash2 } from 'lucide-react';
 import { savePurchaseAction } from '@/app/actions/purchases';
 import { COUNTRIES, CURRENCIES, currencyOfCountry, findCurrency, formatCurrency } from '@/lib/currencies';
+import { supplierName, type Supplier } from '@/lib/domain/suppliers';
 import { itemTypeOptions, type ItemType } from '@/lib/domain/item-types';
 import { lineCost, purchaseError, purchaseItemName, purchaseTotals, serviceFromPercent, type PurchaseInput, type PurchaseLine } from '@/lib/domain/purchases';
 import { NewProductDialog, SelectProductDialog, type PickedProduct } from '@/components/app/purchase-products';
@@ -19,7 +20,6 @@ import { MoneyField, SelectField, SuggestField, TextAreaField, TextField } from 
 
 /** Nomes usados nos pedidos anteriores. */
 export interface PurchaseSuggestions {
-  origins: string[];
   methods: string[];
   payers: string[];
 }
@@ -80,7 +80,7 @@ const calculable = (l: PurchaseLine, rate: number | null): rate is number =>
   !!rate && l.unitValue > 0 && [l.unitValue, l.serviceValue, l.freightValue, l.importTax, l.targetSalePrice ?? 0, l.quantity].every(Number.isFinite);
 
 /** `panel`: status do pedido que já existe, mostrado acima dos dados. */
-export function PurchaseForm({ panel, number, initial, types, suggestions, today }: { panel?: PurchasePanelProps; number?: number; initial?: PurchaseInput; types: ItemType[]; suggestions: PurchaseSuggestions; today: string }) {
+export function PurchaseForm({ panel, number, initial, types, suppliers, suggestions, today }: { panel?: PurchasePanelProps; number?: number; initial?: PurchaseInput; types: ItemType[]; suppliers: Supplier[]; suggestions: PurchaseSuggestions; today: string }) {
   const dialog = useDialog();
   const id = panel?.id;
   const [orderedOn, setOrderedOn] = useState(initial?.orderedOn ?? today);
@@ -88,7 +88,9 @@ export function PurchaseForm({ panel, number, initial, types, suggestions, today
   const [rateText, setRateText] = useState(initial ? percentText(initial.exchangeRate) : '');
   const [country, setCountry] = useState(initial?.originCountry ?? '');
   const [currencyCode, setCurrencyCode] = useState(initial?.currency ?? '');
-  const [origin, setOrigin] = useState(initial?.origin ?? '');
+  const [supplierId, setSupplierId] = useState(initial?.supplierId ?? '');
+  // Pedido antigo com o nome digitado: fica como está até escolherem um cadastrado
+  const typedSupplier = initial && !initial.supplierId ? initial.origin : null;
   const [method, setMethod] = useState(initial?.shippingMethod ?? '');
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [lines, setLines] = useState<LineDraft[]>(() => initial?.items.map((l, i) => toDraft(i, l)) ?? []);
@@ -97,7 +99,7 @@ export function PurchaseForm({ panel, number, initial, types, suggestions, today
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const draft = JSON.stringify([orderedOn, expectedOn, rateText, country, currencyCode, origin, method, notes, lines]);
+  const draft = JSON.stringify([orderedOn, expectedOn, rateText, country, currencyCode, supplierId, method, notes, lines]);
   const [saved] = useState(draft);
 
   const currency = findCurrency(currencyCode);
@@ -137,7 +139,7 @@ export function PurchaseForm({ panel, number, initial, types, suggestions, today
 
   const submit = async () => {
     const input: PurchaseInput = {
-      orderedOn, expectedOn: expectedOn || null, originCountry: country.trim(), currency: currencyCode, origin: origin.trim() || null, shippingMethod: method.trim() || null,
+      orderedOn, expectedOn: expectedOn || null, originCountry: country.trim(), currency: currencyCode, supplierId: supplierId || null, origin: typedSupplier, shippingMethod: method.trim() || null,
       exchangeRate: rate ?? 0, notes: notes.trim() || null, items: parsed,
     };
     const invalid = purchaseError(input);
@@ -183,7 +185,16 @@ export function PurchaseForm({ panel, number, initial, types, suggestions, today
           onChange={changeCurrency}
           options={[...(currencyCode ? [] : [{ value: '', label: 'Escolha' }]), ...CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` }))]}
         />
-        <SuggestField label="Fornecedor" value={origin} onChange={setOrigin} suggestions={suggestions.origins} hint="Loja, site ou quem envia" maxLength={120} />
+        <SelectField
+          label="Fornecedor"
+          value={supplierId}
+          onChange={setSupplierId}
+          options={[
+            { value: '', label: typedSupplier ? `${typedSupplier} (não cadastrado)` : 'Nenhum' },
+            ...suppliers.filter((s) => s.is_active || s.id === supplierId).map((s) => ({ value: s.id, label: supplierName(s) })),
+          ]}
+          hint="Cadastre outros em Configurações"
+        />
         <SuggestField label="Método de envio" value={method} onChange={setMethod} suggestions={suggestions.methods} placeholder="Avião, navio, Correios…" maxLength={80} />
       </div>
       {currency && !national ? <TextField label="Cotação do dia" required inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value.replace(/[^\d.,]/g, ''))} autoComplete="off" placeholder={currency.weak ? '0,035' : '5,50'} hint={`Quanto vale 1 ${currency.name} em reais`} /> : null}

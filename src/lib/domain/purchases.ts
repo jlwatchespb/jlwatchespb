@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { findCurrency } from '@/lib/currencies';
 import { toCents, toReais } from '@/lib/finance/money';
 import type { PurchaseStage } from '@/lib/domain/purchase-statuses';
+import { supplierName, type SupplierData } from '@/lib/domain/suppliers';
 
 export interface Payer {
   name: string;
@@ -39,7 +40,9 @@ export interface PurchaseInput {
   orderedOn: string;
   expectedOn: string | null;
   originCountry: string;
-  /** Fornecedor ou quem envia. */
+  /** Fornecedor cadastrado em Configurações. */
+  supplierId?: string | null;
+  /** Nome do fornecedor. Só é gravado como veio quando não há `supplierId` (pedido antigo com nome digitado). */
   origin: string | null;
   shippingMethod: string | null;
   /** Código ISO (JPY, USD…). */
@@ -192,11 +195,12 @@ export function purchaseError(input: PurchaseInput): string | null {
 // ------------------------------------------------------------------ leitura
 
 const SELECT =
-  'id, number, status, ordered_on, expected_on, received_on, origin_country, origin, shipping_method, currency, exchange_rate, notes, stocked_at, purchase_statuses(name, color, stage), ' +
+  'id, number, status, ordered_on, expected_on, received_on, origin_country, origin, shipping_method, currency, exchange_rate, notes, stocked_at, purchase_statuses(name, color, stage), supplier_id, suppliers(title, legal_name, document), ' +
   'purchase_items(id, position, item_type, brand, model, color, quantity, declared_value, unit_value, service_percent, service_value, freight_value, import_tax, target_sale_price, payers, item_types(name), items(id, name))';
 
 interface Row {
   id: string; number: number; status: string; purchase_statuses: { name: string; color: string; stage: PurchaseStage }; ordered_on: string; expected_on: string | null; received_on: string | null;
+  supplier_id: string | null; suppliers: Pick<SupplierData, 'title' | 'legal_name' | 'document'> | null;
   origin_country: string; origin: string | null; shipping_method: string | null; currency: string; exchange_rate: number; notes: string | null; stocked_at: string | null;
   purchase_items: Array<{
     id: string; position: number; item_type: string | null; brand: string | null; model: string; color: string | null; quantity: number; declared_value: number | null; unit_value: number;
@@ -210,7 +214,7 @@ const orNull = (v: number | null) => (v === null ? null : Number(v));
 function toPurchase(row: Row): Purchase {
   return {
     id: row.id, number: row.number, status: row.status, statusName: row.purchase_statuses.name, statusColor: row.purchase_statuses.color, stage: row.purchase_statuses.stage, orderedOn: row.ordered_on, expectedOn: row.expected_on, receivedOn: row.received_on,
-    originCountry: row.origin_country, origin: row.origin, shippingMethod: row.shipping_method, currency: row.currency, exchangeRate: Number(row.exchange_rate), notes: row.notes, stockedAt: row.stocked_at,
+    originCountry: row.origin_country, supplierId: row.supplier_id, origin: row.suppliers ? supplierName(row.suppliers) : row.origin, shippingMethod: row.shipping_method, currency: row.currency, exchangeRate: Number(row.exchange_rate), notes: row.notes, stockedAt: row.stocked_at,
     items: [...row.purchase_items].sort((a, b) => a.position - b.position).map((i) => ({
       id: i.id, itemId: row.stocked_at ? null : i.items?.[0]?.id ?? null, itemName: i.items?.[0]?.name ?? null,
       itemType: i.item_type ?? '', typeName: i.item_types?.name ?? i.item_type ?? '', brand: i.brand, model: i.model, color: i.color, quantity: i.quantity,
@@ -254,7 +258,7 @@ export async function savePurchase(supabase: SupabaseClient, input: PurchaseInpu
   if (invalid) return { ok: false, error: invalid };
   const { data, error } = await supabase.rpc('save_purchase', {
     p_payload: {
-      id: id ?? null, ordered_on: input.orderedOn, expected_on: input.expectedOn || null, origin_country: input.originCountry.trim(), origin: input.origin, shipping_method: input.shippingMethod,
+      id: id ?? null, ordered_on: input.orderedOn, expected_on: input.expectedOn || null, origin_country: input.originCountry.trim(), supplier_id: input.supplierId || null, origin: input.origin, shipping_method: input.shippingMethod,
       currency: input.currency, exchange_rate: input.exchangeRate, notes: input.notes,
       items: input.items.map((l) => ({
         item_id: l.itemId ?? null, item_type: l.itemType || null, brand: l.brand, model: l.model, color: l.color, quantity: l.quantity, declared_value: l.declaredValue, unit_value: l.unitValue,

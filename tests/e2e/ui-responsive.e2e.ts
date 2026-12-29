@@ -171,6 +171,7 @@ const ROUTES = () => [
   '/app/configuracoes',
   '/app/configuracoes/tipos',
   '/app/configuracoes/status',
+  '/app/configuracoes/fornecedores',
   `/app/clientes/${ids.avulso}`,
   '/app/estoque?filtro=revisar',
 ];
@@ -1134,7 +1135,7 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   assert.strictEqual(await chosen(page, 'Moeda da compra'), 'USD');
   await page.getByLabel('País de origem').fill('Japão');
   assert.strictEqual(await chosen(page, 'Moeda da compra'), 'JPY');
-  await page.getByLabel('Fornecedor').fill('RukaEnvia');
+  await choose(page, 'Fornecedor', 'RukaEnvia');
   await page.getByLabel('Cotação do dia').fill('0,035');
   await page.getByRole('button', { name: 'Adicionar mercadoria' }).click();
   const novo = page.getByRole('dialog', { name: 'Nova mercadoria' });
@@ -1143,7 +1144,7 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   assert.equal(await novo.getByLabel('Valor de compra').count(), 0, 'o custo vem do pedido');
   await novo.getByRole('button', { name: 'Salvar e pôr no pedido' }).click();
   await novo.waitFor({ state: 'hidden' });
-  assert.equal(await page.getByLabel('Fornecedor').inputValue(), 'RukaEnvia', 'o pedido não perde o que foi digitado');
+  assert.ok(await chosen(page, 'Fornecedor'), 'o pedido não perde o que foi digitado');
   await page.getByLabel('Valor da mercadoria').fill('24.035');
   await page.getByLabel('Frete').fill('1.370');
   await choose(page, 'Taxa de serviço em', 'Valor fixo');

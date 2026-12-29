@@ -5,6 +5,7 @@ import assert from 'assert';
 import { anonClient, createTestUser, run, seedCustomer, sql, test, TestUser } from './helpers';
 import { getPurchase, lineCost, listPurchases, purchaseTotals, savePurchase, setPurchaseStatus, stockPurchase, type PurchaseInput, type PurchaseLine } from '../../src/lib/domain/purchases';
 import { listPurchaseStatuses, savePurchaseStatus, setPurchaseStatusActive } from '../../src/lib/domain/purchase-statuses';
+import { listSuppliers, saveSupplier, setSupplierActive, supplierName } from '../../src/lib/domain/suppliers';
 import { listItemTypes, saveItemType, setItemTypeActive } from '../../src/lib/domain/item-types';
 import { addItemCost, createItem, type ItemInput } from '../../src/lib/domain/items';
 import { getDashboard, getItemDetail, listPurchaseProducts } from '../../src/lib/domain/app-data';
@@ -299,11 +300,56 @@ test('status do pedido: criar com cor e efeito, usar no pedido, desativar; o ban
   assert.ok(!(await setPurchaseStatusActive(inactive.client, 'enviado', false)).ok);
 });
 
+test('fornecedor: nada é obrigatório, o que vem preenchido é conferido, e o pedido acompanha o cadastro', async () => {
+  assert.deepStrictEqual((await listSuppliers(bia.client)).map(supplierName), ['RukaEnvia']);
+  const create = async (input: Parameters<typeof saveSupplier>[1]) => {
+    const res = await saveSupplier(ana.client, input);
+    assert.ok(res.ok, !res.ok ? res.error : '');
+    return res.id;
+  };
+  const read = async (supplierId: string) => (await listSuppliers(bia.client)).find((s) => s.id === supplierId)!;
+  assert.strictEqual(supplierName(await read(await create({}))), 'Fornecedor sem título', 'cadastro vazio é aceito');
+  const full = await create({
+    title: '  Loja   completa teste ', legal_name: 'Loja Completa LTDA', document: '11222333000181', state_registration: '123', contact_name: 'Ana', email: 'loja@exemplo.com', phone: '(83) 99999-9999',
+    website: 'exemplo.com', postal_code: '58000000', street: 'Rua A', street_number: '10', complement: 'Sala 2', district: 'Centro', city: 'João Pessoa', state: 'PB', notes: 'Paga adiantado',
+  });
+  const saved = await read(full);
+  assert.deepStrictEqual([saved.title, saved.document, saved.postal_code, saved.country, saved.city, saved.website, saved.notes], ['Loja completa teste', '11.222.333/0001-81', '58000-000', 'BR', 'João Pessoa', 'exemplo.com', 'Paga adiantado']);
+  assert.strictEqual((await read(await create({ title: 'Pessoa teste', document: '52998224725' }))).document, '529.982.247-25');
+  assert.strictEqual((await read(await create({ title: 'Japonês teste', country: 'JP', document: 'T1234', postal_code: '100-0001', state: 'Tóquio' }))).postal_code, '100-0001');
+  for (const [input, message] of [
+    [{ document: '11222333000180' }, /CNPJ inválido/], [{ document: '52998224724' }, /CPF inválido/], [{ document: '123' }, /incompleto/], [{ postal_code: '58' }, /CEP/],
+    [{ email: 'x' }, /E-mail/], [{ phone: '123' }, /Telefone/], [{ title: 'LOJA completa TESTE' }, /Já existe/],
+  ] as const) {
+    const res = await saveSupplier(ana.client, input);
+    assert.ok(!res.ok && message.test(res.error), JSON.stringify(input));
+  }
+
+  const made = await savePurchase(ana.client, { ...order([line()]), supplierId: full, origin: 'ignorado' });
+  assert.ok(made.ok, !made.ok ? made.error : '');
+  const purchase = async () => (await getPurchase(bia.client, made.purchaseId))!;
+  assert.deepStrictEqual([(await purchase()).supplierId, (await purchase()).origin], [full, 'Loja completa teste']);
+  assert.ok((await saveSupplier(bia.client, { ...saved, title: 'Loja renomeada teste' }, full)).ok);
+  assert.strictEqual((await purchase()).origin, 'Loja renomeada teste');
+  assert.ok((await setSupplierActive(bia.client, full, false)).ok);
+  assert.ok((await savePurchase(ana.client, await purchase(), made.purchaseId)).ok, 'desativado continua no pedido');
+  assert.strictEqual((await purchase()).supplierId, full);
+  assert.ok((await savePurchase(ana.client, { ...(await purchase()), supplierId: null, origin: null }, made.purchaseId)).ok);
+  assert.deepStrictEqual([(await purchase()).supplierId, (await purchase()).origin], [null, null]);
+  assert.ok((await savePurchase(ana.client, { ...(await purchase()), origin: 'Nome digitado' }, made.purchaseId)).ok);
+  assert.strictEqual((await purchase()).origin, 'Nome digitado', 'pedido antigo mantém o nome');
+  assert.ok(!(await savePurchase(ana.client, { ...order([line()]), supplierId: ana.id })).ok, 'fornecedor inexistente');
+
+  assert.ok((await ana.client.from('suppliers').delete().eq('id', full)).error, 'fornecedor não se apaga');
+  assert.ok(!(await saveSupplier(inactive.client, { title: 'Invasor teste' })).ok);
+  assert.ok(!(await setSupplierActive(inactive.client, full, true)).ok);
+});
+
 test('visitante e usuário inativo não leem nem gravam; ninguém escreve direto nas tabelas', async () => {
   const calls = [['save_purchase', { p_payload: {} }], ['set_purchase_status', { p_purchase_id: id, p_status: 'pedido' }], ['stock_purchase', { p_purchase_id: id }]] as const;
   for (const client of [anonClient(), inactive.client]) {
     for (const [fn, args] of calls) assert.strictEqual((await client.rpc(fn, args)).error?.code, '42501', fn);
-    for (const table of ['purchases', 'purchase_items', 'item_types', 'purchase_statuses']) assert.deepStrictEqual((await client.from(table).select('*')).data ?? [], [], table);
+    for (const table of ['purchases', 'purchase_items', 'item_types', 'purchase_statuses', 'suppliers']) assert.deepStrictEqual((await client.from(table).select('*')).data ?? [], [], table);
   }
   assert.ok(!(await saveItemType(inactive.client, { name: 'Invasor', fields: [], costTypes: [] })).ok);
   assert.ok(!(await setItemTypeActive(inactive.client, 'relogio', false)).ok);

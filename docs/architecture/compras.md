@@ -10,6 +10,12 @@ de fábrica, Pedido feito → Enviado → Na alfândega → Concluído (ou Cance
 - Pedido novo começa no primeiro status aberto ativo, na ordem de cadastro.
 - Não se apaga, só se desativa; sempre resta um ativo de cada efeito, e o efeito não muda se algum pedido usa o status. Quem garante é o banco. Regras da tela em `src/lib/domain/purchase-statuses.ts`.
 
+## Fornecedores
+
+- Cadastrados em Configurações → Fornecedores (`suppliers`): título, CPF ou CNPJ, contato e endereço, com busca de CEP e CNPJ. Nada é obrigatório; o que for preenchido é conferido. Regras em `src/lib/domain/suppliers.ts`.
+- O pedido escolhe um deles (`purchases.supplier_id`) ou nenhum. `purchases.origin` guarda uma cópia do nome e os nomes digitados em pedidos antigos.
+- Não se apaga, só se desativa: sai das escolhas e continua nos pedidos que já o citam.
+
 ## País e moeda
 
 - O país digitado sugere a moeda (`src/lib/currencies.ts`); país fora da lista pode ser escrito, escolhendo a moeda à mão.
