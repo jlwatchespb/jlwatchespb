@@ -445,16 +445,18 @@ export interface PurchaseProduct {
   currentCost: number | null;
 }
 
-/** Tudo o que está no estoque, menos o que já é de outro pedido. */
+/** Tudo o que está no estoque, menos o que já é de outro pedido (cancelado não conta). */
 export async function listPurchaseProducts(supabase: SupabaseClient, purchaseId?: string): Promise<PurchaseProduct[]> {
   const { data, error } = await supabase
     .from('items')
-    .select(ITEM_SELECT + ', purchase_items(purchase_id)')
+    .select(ITEM_SELECT + ', purchase_items(purchase_id, purchases(purchase_statuses(stage)))')
     .in('status', ['disponivel', 'reservado', 'em_preparacao'])
     .order('created_at', { ascending: false })
     .limit(LIST_LIMIT);
   if (error) throw new Error(`Falha ao consultar mercadorias: ${error.message}`);
-  const rows = ((data ?? []) as unknown as Array<ItemRow & { purchase_items: { purchase_id: string } | null }>).filter((r) => !r.purchase_items || r.purchase_items.purchase_id === purchaseId);
+  const rows = ((data ?? []) as unknown as Array<ItemRow & { purchase_items: { purchase_id: string; purchases: { purchase_statuses: { stage: string } } } | null }>).filter(
+    ({ purchase_items: line }) => !line || line.purchase_id === purchaseId || line.purchases.purchase_statuses.stage === 'cancelado'
+  );
   const photos = await signedPhotoUrls(supabase, rows.map((r) => r.photo_url).filter(Boolean) as string[]);
   return rows.map((r) => {
     const item = toStockItem(r, photos);

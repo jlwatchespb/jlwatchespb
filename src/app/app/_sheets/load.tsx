@@ -1,6 +1,7 @@
 import { requireSession } from '@/lib/auth/session';
 import { getProfile, getStoreSettings, listDeals } from '@/lib/domain/app-data';
 import { listItemTypes } from '@/lib/domain/item-types';
+import { listPurchaseStatuses } from '@/lib/domain/purchase-statuses';
 import { formatBRL, formatDate } from '@/lib/format';
 import { isSheet } from '@/components/ui/sheet-path';
 import { DialogHeader } from '@/components/ui/responsive-dialog';
@@ -10,6 +11,7 @@ import { FeedbackForm } from '@/components/app/account-privacy-actions';
 import { ProfileForm, PasswordForm, StoreForm } from '@/components/app/account-forms';
 import { MemberCard, NewMemberForm } from '@/components/app/team-panel';
 import { ItemTypeEditor } from '@/components/app/item-types-panel';
+import { PurchaseStatusEditor } from '@/components/app/purchase-statuses-panel';
 import Customer from './customer';
 import NewCustomer from './new-customer';
 import Item from './item';
@@ -96,6 +98,16 @@ export async function loadSheet(href: string) {
     }
     case 'configuracoes': {
       const { supabase } = await requireSession();
+      if (id === 'status') {
+        const status = edit === 'novo' ? undefined : (await listPurchaseStatuses(supabase)).find((s) => s.code === edit);
+        if (!status && edit !== 'novo') return null;
+        return (
+          <>
+            <DialogHeader title={status ? 'Editar status' : 'Novo status'} />
+            <PurchaseStatusEditor status={status} />
+          </>
+        );
+      }
       const type = edit === 'novo' ? undefined : (await listItemTypes(supabase)).find((t) => t.code === edit);
       if (!type && edit !== 'novo') return null;
       return (

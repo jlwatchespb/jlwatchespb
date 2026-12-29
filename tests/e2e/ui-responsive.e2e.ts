@@ -170,6 +170,7 @@ const ROUTES = () => [
   '/app/usuarios',
   '/app/configuracoes',
   '/app/configuracoes/tipos',
+  '/app/configuracoes/status',
   `/app/clientes/${ids.avulso}`,
   '/app/estoque?filtro=revisar',
 ];

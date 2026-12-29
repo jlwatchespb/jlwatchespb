@@ -79,8 +79,16 @@ const badgeTones = {
   violet: 'bg-violet-500/15 text-violet-200',
 };
 
-export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: keyof typeof badgeTones }) {
-  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-sm font-medium ${badgeTones[tone]}`}>{children}</span>;
+/** `color` (#rrggbb) é a escolhida pela loja: fundo suave e letra clareada, legível com qualquer cor. */
+export function Badge({ children, tone = 'neutral', color }: { children: ReactNode; tone?: keyof typeof badgeTones; color?: string }) {
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-1 text-sm font-medium ${color ? '' : badgeTones[tone]}`}
+      style={color ? { background: `color-mix(in srgb, ${color} 22%, transparent)`, color: `color-mix(in srgb, ${color} 60%, white)` } : undefined}
+    >
+      {children}
+    </span>
+  );
 }
 
 export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?: 'error' | 'success' | 'info' | 'warning' }) {

@@ -4,16 +4,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { findCurrency } from '@/lib/currencies';
 import { toCents, toReais } from '@/lib/finance/money';
-
-export const PURCHASE_STATUSES = [
-  { value: 'pedido', label: 'Pedido feito', tone: 'neutral' },
-  { value: 'enviado', label: 'Enviado', tone: 'amber' },
-  { value: 'alfandega', label: 'Na alfândega', tone: 'amber' },
-  { value: 'concluida', label: 'Concluído', tone: 'emerald' },
-  { value: 'cancelada', label: 'Cancelado', tone: 'rose' },
-] as const;
-export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number]['value'];
-export const purchaseStatusView = (status: string) => PURCHASE_STATUSES.find((s) => s.value === status) ?? PURCHASE_STATUSES[0];
+import type { PurchaseStage } from '@/lib/domain/purchase-statuses';
 
 export interface Payer {
   name: string;
@@ -62,7 +53,11 @@ export interface PurchaseInput {
 export interface Purchase extends Omit<PurchaseInput, 'items'> {
   id: string;
   number: number;
-  status: PurchaseStatus;
+  /** Código do status cadastrado em Configurações; `stage` é o efeito dele no pedido. */
+  status: string;
+  statusName: string;
+  statusColor: string;
+  stage: PurchaseStage;
   receivedOn: string | null;
   stockedAt: string | null;
   items: Array<PurchaseLine & { id: string; typeName: string; stockItems: Array<{ id: string; name: string }> }>;
@@ -197,11 +192,11 @@ export function purchaseError(input: PurchaseInput): string | null {
 // ------------------------------------------------------------------ leitura
 
 const SELECT =
-  'id, number, status, ordered_on, expected_on, received_on, origin_country, origin, shipping_method, currency, exchange_rate, notes, stocked_at, ' +
+  'id, number, status, ordered_on, expected_on, received_on, origin_country, origin, shipping_method, currency, exchange_rate, notes, stocked_at, purchase_statuses(name, color, stage), ' +
   'purchase_items(id, position, item_type, brand, model, color, quantity, declared_value, unit_value, service_percent, service_value, freight_value, import_tax, target_sale_price, payers, item_types(name), items(id, name))';
 
 interface Row {
-  id: string; number: number; status: PurchaseStatus; ordered_on: string; expected_on: string | null; received_on: string | null;
+  id: string; number: number; status: string; purchase_statuses: { name: string; color: string; stage: PurchaseStage }; ordered_on: string; expected_on: string | null; received_on: string | null;
   origin_country: string; origin: string | null; shipping_method: string | null; currency: string; exchange_rate: number; notes: string | null; stocked_at: string | null;
   purchase_items: Array<{
     id: string; position: number; item_type: string | null; brand: string | null; model: string; color: string | null; quantity: number; declared_value: number | null; unit_value: number;
@@ -214,7 +209,7 @@ const orNull = (v: number | null) => (v === null ? null : Number(v));
 
 function toPurchase(row: Row): Purchase {
   return {
-    id: row.id, number: row.number, status: row.status, orderedOn: row.ordered_on, expectedOn: row.expected_on, receivedOn: row.received_on,
+    id: row.id, number: row.number, status: row.status, statusName: row.purchase_statuses.name, statusColor: row.purchase_statuses.color, stage: row.purchase_statuses.stage, orderedOn: row.ordered_on, expectedOn: row.expected_on, receivedOn: row.received_on,
     originCountry: row.origin_country, origin: row.origin, shippingMethod: row.shipping_method, currency: row.currency, exchangeRate: Number(row.exchange_rate), notes: row.notes, stockedAt: row.stocked_at,
     items: [...row.purchase_items].sort((a, b) => a.position - b.position).map((i) => ({
       id: i.id, itemId: row.stocked_at ? null : i.items?.[0]?.id ?? null, itemName: i.items?.[0]?.name ?? null,
@@ -238,7 +233,7 @@ export async function getPurchase(supabase: SupabaseClient, id: string): Promise
 }
 
 /** Pedido que ainda aceita alteração (nem no estoque, nem cancelado). */
-export const isPurchaseEditable = (p: Pick<Purchase, 'stockedAt' | 'status'>) => !p.stockedAt && p.status !== 'cancelada';
+export const isPurchaseEditable = (p: Pick<Purchase, 'stockedAt' | 'stage'>) => !p.stockedAt && p.stage !== 'cancelado';
 
 // ------------------------------------------------------------------ escrita (RPCs atômicas)
 
@@ -248,7 +243,8 @@ type RpcError = { message: string; hint?: string | null; code?: string };
 function rpcMessage(error: RpcError, fallback: string): string {
   if (error.hint === 'PURCHASE_LOCKED') return 'Este pedido já foi encerrado. Atualize a tela.';
   if (error.hint === 'ITEM_UNAVAILABLE') return 'Uma das mercadorias já está em outro pedido ou foi vendida. Tire essa mercadoria e tente de novo.';
-  if (error.hint === 'PURCHASE_NOT_FINISHED') return 'Marque o pedido como concluído antes de dar entrada no estoque.';
+  if (error.hint === 'PURCHASE_NOT_FINISHED') return 'Marque o pedido como recebido antes de dar entrada no estoque.';
+  if (error.hint === 'STATUS_UNAVAILABLE') return 'Este status foi desativado. Atualize a tela e escolha outro.';
   if (error.code === 'P0002') return 'Pedido não encontrado.';
   return fallback;
 }
@@ -273,8 +269,7 @@ export async function savePurchase(supabase: SupabaseClient, input: PurchaseInpu
   return { ok: true, purchaseId: (data as { purchase_id: string }).purchase_id };
 }
 
-export async function setPurchaseStatus(supabase: SupabaseClient, id: string, status: PurchaseStatus): Promise<Result> {
-  if (!PURCHASE_STATUSES.some((s) => s.value === status)) return { ok: false, error: 'Status inválido.' };
+export async function setPurchaseStatus(supabase: SupabaseClient, id: string, status: string): Promise<Result> {
   const { error } = await supabase.rpc('set_purchase_status', { p_purchase_id: id, p_status: status });
   return error ? { ok: false, error: rpcMessage(error, 'Não consegui mudar o status. Tente de novo.') } : { ok: true };
 }

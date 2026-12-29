@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ChevronRight, Tags, Users } from 'lucide-react';
+import { ChevronRight, ListChecks, Tags, Users } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { PageHeader } from '@/components/ui/layout';
 
@@ -8,6 +8,7 @@ export const metadata: Metadata = { title: 'Configurações' };
 
 const SECTIONS = [
   { href: '/app/configuracoes/tipos', icon: Tags, title: 'Tipos de mercadoria', text: 'Relógio, celular, peça… usados no estoque e nas compras' },
+  { href: '/app/configuracoes/status', icon: ListChecks, title: 'Status do pedido', text: 'As etapas de uma compra e a cor de cada uma na lista' },
   { href: '/app/usuarios', icon: Users, title: 'Usuários', text: 'Crie acessos, troque senhas ou desative quem saiu da loja' },
 ];
 

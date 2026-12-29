@@ -1,7 +1,14 @@
 # Compras
 
 Um pedido (`purchases`) é de qualquer país e moeda, tem várias mercadorias (`purchase_items`) e um status só:
-Pedido feito → Enviado → Na alfândega → Concluído (ou Cancelado).
+de fábrica, Pedido feito → Enviado → Na alfândega → Concluído (ou Cancelado).
+
+## Status do pedido
+
+- Cadastrados em Configurações → Status do pedido (`purchase_statuses`), com nome e cor do badge. `purchases.status` guarda o código.
+- O nome é livre; o que o pedido permite vem de `stage`: **aberto** (em andamento), **recebido** (grava a data e libera a entrada no estoque) ou **cancelado** (trava o pedido e solta as mercadorias para outros).
+- Pedido novo começa no primeiro status aberto ativo, na ordem de cadastro.
+- Não se apaga, só se desativa; sempre resta um ativo de cada efeito, e o efeito não muda se algum pedido usa o status. Quem garante é o banco. Regras da tela em `src/lib/domain/purchase-statuses.ts`.
 
 ## País e moeda
 
@@ -36,7 +43,7 @@ Pedido feito → Enviado → Na alfândega → Concluído (ou Cancelado).
 
 ## Entrada no estoque
 
-- Só pedido **Concluído** libera. A RPC `stock_purchase` põe o custo do pedido na mercadoria vinculada, no lugar do valor de compra que ela tinha; custos lançados à mão ficam. Com quantidade maior que 1, cria as outras iguais, sem identificação e imagens.
+- Só pedido com status de **recebido** libera. A RPC `stock_purchase` põe o custo do pedido na mercadoria vinculada, no lugar do valor de compra que ela tinha; custos lançados à mão ficam. Com quantidade maior que 1, cria as outras iguais, sem identificação e imagens.
 - Valor de compra = valor convertido. Taxa de serviço, frete e importação viram custos separados da mercadoria (nomes fixos da RPC: Serviço, Frete, Importação ou, em real, Outro), mesmo que o tipo não os ofereça.
 - Acontece uma única vez (trava no banco). Depois o pedido não muda; correções são feitas na mercadoria.
 - Não gera movimento de caixa nem conta a pagar.

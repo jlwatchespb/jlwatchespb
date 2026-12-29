@@ -4,6 +4,7 @@
 import assert from 'assert';
 import { anonClient, createTestUser, run, seedCustomer, sql, test, TestUser } from './helpers';
 import { getPurchase, lineCost, listPurchases, purchaseTotals, savePurchase, setPurchaseStatus, stockPurchase, type PurchaseInput, type PurchaseLine } from '../../src/lib/domain/purchases';
+import { listPurchaseStatuses, savePurchaseStatus, setPurchaseStatusActive } from '../../src/lib/domain/purchase-statuses';
 import { listItemTypes, saveItemType, setItemTypeActive } from '../../src/lib/domain/item-types';
 import { addItemCost, createItem, type ItemInput } from '../../src/lib/domain/items';
 import { getDashboard, getItemDetail, listPurchaseProducts } from '../../src/lib/domain/app-data';
@@ -42,7 +43,7 @@ test('pedido guarda várias mercadorias; o colega lê os mesmos dados e os núme
 
 test('entrada no estoque só com o pedido concluído; até lá o pedido pode ser corrigido', async () => {
   const early = await stockPurchase(ana.client, id);
-  assert.ok(!early.ok && /concluído/.test(early.error));
+  assert.ok(!early.ok && /recebido/.test(early.error));
   for (const status of ['enviado', 'alfandega', 'concluida'] as const) assert.ok((await setPurchaseStatus(bia.client, id, status)).ok, status);
   assert.ok((await getPurchase(ana.client, id))!.receivedOn, 'data de recebimento gravada');
   const current = (await getPurchase(ana.client, id))!;
@@ -223,11 +224,86 @@ test('mercadoria cadastrada ou escolhida no pedido é a mesma peça: a entrada p
   }
 });
 
+test('status do pedido: criar com cor e efeito, usar no pedido, desativar; o banco protege o que está em uso', async () => {
+  const statuses = () => listPurchaseStatuses(bia.client);
+  assert.deepStrictEqual((await statuses()).map((s) => s.code), ['pedido', 'enviado', 'alfandega', 'concluida', 'cancelada']);
+  const create = async (name: string, stage: 'aberto' | 'recebido' | 'cancelado', color = '#a855f7') => {
+    const res = await savePurchaseStatus(ana.client, { name, color, stage });
+    assert.ok(res.ok, !res.ok ? res.error : '');
+    return res.code;
+  };
+  const waiting = await create('  Aguardando   pagamento teste ', 'aberto');
+  const arrived = await create('Chegou teste', 'recebido', '#22c55e');
+  const refunded = await create('Devolvido teste', 'cancelado');
+  const repeated = await savePurchaseStatus(bia.client, { name: 'aguardando PAGAMENTO teste', color: '#a855f7', stage: 'aberto' });
+  assert.ok(!repeated.ok && /Já existe/.test(repeated.error));
+  for (const bad of [{ name: ' ', color: '#a855f7', stage: 'aberto' }, { name: 'X teste', color: 'red', stage: 'aberto' }, { name: 'X teste', color: '#a855f7', stage: 'x' }]) {
+    assert.ok(!(await savePurchaseStatus(ana.client, bad as never)).ok);
+    assert.ok((await ana.client.from('purchase_statuses').insert(bad)).error, `banco aceitou ${JSON.stringify(bad)}`);
+  }
+
+  const product = await createItem(ana.client, ana.id, { name: 'Peça do pedido', acquisitionCost: 0, forPurchase: true });
+  assert.ok(product.ok);
+  const goods = line({ itemId: product.itemId });
+  const made = await savePurchase(ana.client, order([goods]));
+  assert.ok(made.ok);
+  const read = async () => (await getPurchase(bia.client, made.purchaseId))!;
+  assert.strictEqual((await read()).status, 'pedido');
+  assert.ok((await setPurchaseStatus(bia.client, made.purchaseId, waiting)).ok);
+  assert.deepStrictEqual([(await read()).statusName, (await read()).statusColor, (await read()).stage, (await read()).receivedOn], ['Aguardando pagamento teste', '#a855f7', 'aberto', null]);
+  assert.ok(!(await stockPurchase(ana.client, made.purchaseId)).ok, 'em andamento não entra no estoque');
+
+  // Renomear e trocar a cor vale para os pedidos que já usam; o efeito, não
+  assert.ok((await savePurchaseStatus(bia.client, { name: 'Pagamento teste', color: '#facc15', stage: 'aberto' }, waiting)).ok);
+  assert.deepStrictEqual([(await read()).statusName, (await read()).statusColor], ['Pagamento teste', '#facc15']);
+  const changed = await savePurchaseStatus(bia.client, { name: 'Pagamento teste', color: '#facc15', stage: 'recebido' }, waiting);
+  assert.ok(!changed.ok && /Há pedidos/.test(changed.error));
+
+  // Desativado sai das escolhas, mas o pedido que o tem continua editável
+  assert.ok((await setPurchaseStatusActive(ana.client, waiting, false)).ok);
+  assert.ok((await savePurchase(ana.client, order([goods]), made.purchaseId)).ok);
+  assert.ok((await setPurchaseStatus(ana.client, made.purchaseId, refunded)).ok);
+  const off = await setPurchaseStatus(ana.client, made.purchaseId, waiting);
+  assert.ok(!off.ok && /desativado/.test(off.error));
+
+  // Cancelado com qualquer nome trava o pedido e solta a mercadoria para outro
+  assert.ok(!(await savePurchase(ana.client, order([goods]), made.purchaseId)).ok);
+  assert.ok((await listPurchaseProducts(ana.client)).some((p) => p.id === product.itemId));
+  const next = await savePurchase(ana.client, order([goods]));
+  assert.ok(next.ok, !next.ok ? next.error : '');
+  assert.strictEqual((await getItemDetail(ana.client, product.itemId))!.purchase?.id, next.purchaseId);
+  assert.ok(!(await savePurchase(ana.client, order([goods]))).ok, 'mas não para dois');
+
+  // Recebido com qualquer nome libera a entrada, e trocar entre dois recebidos mantém a data
+  assert.ok((await setPurchaseStatus(ana.client, next.purchaseId, 'concluida')).ok);
+  await sql("UPDATE purchases SET received_on = '2026-12-01' WHERE id = $1", [next.purchaseId]);
+  assert.ok((await setPurchaseStatus(ana.client, next.purchaseId, arrived)).ok);
+  assert.strictEqual((await getPurchase(ana.client, next.purchaseId))!.receivedOn, '2026-12-01');
+  assert.ok((await stockPurchase(ana.client, next.purchaseId)).ok);
+  assert.strictEqual((await getItemDetail(ana.client, product.itemId))!.item.status, 'disponivel');
+
+  // Sempre resta um de cada efeito, também com dois desativando ao mesmo tempo; pedido novo começa no primeiro ativo
+  const race = await Promise.all([setPurchaseStatusActive(ana.client, 'concluida', false), setPurchaseStatusActive(bia.client, arrived, false)]);
+  assert.deepStrictEqual(race.map((r) => r.ok).sort(), [false, true]);
+  assert.ok(race.some((r) => !r.ok && /único status/.test(r.error)));
+  assert.ok((await setPurchaseStatusActive(ana.client, 'concluida', true)).ok);
+  assert.ok((await setPurchaseStatusActive(ana.client, 'pedido', false)).ok);
+  const third = await savePurchase(ana.client, order([line()]));
+  assert.ok(third.ok);
+  assert.strictEqual((await getPurchase(ana.client, third.purchaseId))!.status, 'enviado');
+  assert.ok((await setPurchaseStatusActive(ana.client, 'pedido', true)).ok);
+
+  assert.ok((await ana.client.from('purchase_statuses').delete().eq('code', refunded)).error, 'status não se apaga');
+  assert.ok((await ana.client.from('purchase_statuses').insert({ code: 'forjado', name: 'Forjado teste', color: '#ffffff' })).error, 'código é do banco');
+  assert.ok(!(await savePurchaseStatus(inactive.client, { name: 'Invasor teste', color: '#ffffff', stage: 'aberto' })).ok);
+  assert.ok(!(await setPurchaseStatusActive(inactive.client, 'enviado', false)).ok);
+});
+
 test('visitante e usuário inativo não leem nem gravam; ninguém escreve direto nas tabelas', async () => {
   const calls = [['save_purchase', { p_payload: {} }], ['set_purchase_status', { p_purchase_id: id, p_status: 'pedido' }], ['stock_purchase', { p_purchase_id: id }]] as const;
   for (const client of [anonClient(), inactive.client]) {
     for (const [fn, args] of calls) assert.strictEqual((await client.rpc(fn, args)).error?.code, '42501', fn);
-    for (const table of ['purchases', 'purchase_items', 'item_types']) assert.deepStrictEqual((await client.from(table).select('id')).data ?? [], [], table);
+    for (const table of ['purchases', 'purchase_items', 'item_types', 'purchase_statuses']) assert.deepStrictEqual((await client.from(table).select('*')).data ?? [], [], table);
   }
   assert.ok(!(await saveItemType(inactive.client, { name: 'Invasor', fields: [], costTypes: [] })).ok);
   assert.ok(!(await setItemTypeActive(inactive.client, 'relogio', false)).ok);

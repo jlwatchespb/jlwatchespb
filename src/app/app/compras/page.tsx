@@ -3,7 +3,7 @@ import { Records, RecordLink, Cell } from '@/components/ui/records';
 import { ExpandableRow } from '@/components/ui/expandable-row';
 import { Plus } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
-import { lineCost, listPurchases, purchaseItemName, type Purchase, purchaseStatusView, purchaseTotals } from '@/lib/domain/purchases';
+import { lineCost, listPurchases, purchaseItemName, type Purchase, purchaseTotals } from '@/lib/domain/purchases';
 import { todayISO } from '@/lib/domain/loan-plan';
 import { toCents, toReais } from '@/lib/finance/money';
 import { formatBRL, formatDate } from '@/lib/format';
@@ -12,7 +12,7 @@ import { ButtonLink } from '@/components/ui/button';
 
 export const metadata: Metadata = { title: 'Compras' };
 
-const COLUMNS = ['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Situação'];
+const COLUMNS = ['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Status'];
 
 function PurchaseGoods({ purchase }: { purchase: Purchase }) {
   return (
@@ -49,7 +49,7 @@ function PurchaseGoods({ purchase }: { purchase: Purchase }) {
 export default async function PurchasesPage() {
   const { supabase } = await requireSession();
   const purchases = (await listPurchases(supabase)).map((p) => ({ ...p, totals: purchaseTotals(p.items, p.exchangeRate) }));
-  const open = purchases.filter((p) => !p.stockedAt && p.status !== 'cancelada');
+  const open = purchases.filter((p) => !p.stockedAt && p.stage !== 'cancelado');
   const today = todayISO();
 
   return (
@@ -74,8 +74,7 @@ export default async function PurchasesPage() {
       ) : (
         <Records label="Lista de compras" columns={COLUMNS}>
           {purchases.map((p) => {
-            const view = purchaseStatusView(p.status);
-            const late = !p.stockedAt && !['cancelada', 'concluida'].includes(p.status) && !!p.expectedOn && p.expectedOn < today;
+            const late = !p.stockedAt && p.stage === 'aberto' && !!p.expectedOn && p.expectedOn < today;
             return (
               <ExpandableRow
                 key={p.id}
@@ -96,15 +95,15 @@ export default async function PurchasesPage() {
                 <Cell label="Custo total">{formatBRL(p.totals.cost)}</Cell>
                 <Cell label="Entrega">
                   <span className={late ? 'text-rose-300' : ''}>
-                    {p.stockedAt || p.status === 'concluida'
+                    {p.stockedAt || p.stage === 'recebido'
                       ? `Recebido em ${formatDate(p.receivedOn)}`
                       : p.expectedOn
                         ? `${late ? 'Atrasado' : 'Previsto'} · ${formatDate(p.expectedOn)}`
                         : 'Sem previsão'}
                   </span>
                 </Cell>
-                <Cell label="Situação">
-                  <Badge tone={view.tone}>{p.stockedAt ? 'No estoque' : view.label}</Badge>
+                <Cell label="Status">
+                  {p.stockedAt ? <Badge tone="emerald">No estoque</Badge> : <Badge color={p.statusColor}>{p.statusName}</Badge>}
                 </Cell>
               </ExpandableRow>
             );

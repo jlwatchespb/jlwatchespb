@@ -4,7 +4,7 @@
 import { revalidatePath } from 'next/cache';
 import { actionSession, NOT_AUTHENTICATED } from '@/lib/auth/session';
 import { listPurchaseProducts, type PurchaseProduct } from '@/lib/domain/app-data';
-import { savePurchase, setPurchaseStatus, stockPurchase, type PurchaseInput, type PurchaseStatus } from '@/lib/domain/purchases';
+import { savePurchase, setPurchaseStatus, stockPurchase, type PurchaseInput } from '@/lib/domain/purchases';
 
 const denied = { ok: false as const, error: NOT_AUTHENTICATED };
 
@@ -27,7 +27,7 @@ export async function listPurchaseProductsAction(id?: string): Promise<{ ok: tru
   }
 }
 
-export async function setPurchaseStatusAction(id: string, status: PurchaseStatus) {
+export async function setPurchaseStatusAction(id: string, status: string) {
   const session = await actionSession();
   if (!session) return denied;
   const res = await setPurchaseStatus(session.supabase, id, status);

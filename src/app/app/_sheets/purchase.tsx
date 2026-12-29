@@ -7,11 +7,11 @@ import {
   lineCost,
   listPurchases,
   purchaseItemName,
-  purchaseStatusView,
   purchaseTotals,
   splitByPayers,
 } from '@/lib/domain/purchases';
 import { listItemTypes } from '@/lib/domain/item-types';
+import { listPurchaseStatuses } from '@/lib/domain/purchase-statuses';
 import { todayISO } from '@/lib/domain/loan-plan';
 import { findCurrency, formatCurrency } from '@/lib/currencies';
 import { formatBRL, formatDate } from '@/lib/format';
@@ -24,10 +24,9 @@ import { purchaseSuggestions } from '../compras/suggestions';
 export default async function PurchasePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireSession();
-  const purchase = await getPurchase(supabase, id);
+  const [purchase, statuses] = await Promise.all([getPurchase(supabase, id), listPurchaseStatuses(supabase)]);
   if (!purchase) return null;
   const totals = purchaseTotals(purchase.items, purchase.exchangeRate);
-  const view = purchaseStatusView(purchase.status);
   const currency = findCurrency(purchase.currency);
   const rate = purchase.exchangeRate.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 8 });
   const money = (value: number) => formatCurrency(value, purchase.currency);
@@ -35,6 +34,7 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
   const panel = {
     id,
     status: purchase.status,
+    statuses,
     units: totals.units,
     cost: totals.cost,
     national: !foreign,
@@ -46,7 +46,7 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
   const header = (
     <DialogHeader
       title={`Pedido ${purchase.number}`}
-      subtitle={<Badge tone={view.tone}>{purchase.stockedAt ? 'No estoque' : view.label}</Badge>}
+      subtitle={purchase.stockedAt ? <Badge tone="emerald">No estoque</Badge> : <Badge color={purchase.statusColor}>{purchase.statusName}</Badge>}
     />
   );
 

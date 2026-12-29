@@ -5,7 +5,7 @@ type Props = { params: Promise<{ id?: string }>; searchParams: Promise<Record<st
 export function legacySheet(path: string) {
   return async function Page({ params, searchParams }: Props) {
     const [{ id }, query] = await Promise.all([params, searchParams]);
-    const section = path.startsWith('configuracoes/tipos/') ? 'configuracoes/tipos' : path.split('/')[0];
+    const section = path.startsWith('configuracoes/') ? path.replace('/[id]', '') : path.split('/')[0];
     const base = ['receber', 'vendas', 'trocas'].includes(section) ? '/app' : '/app/' + section;
     const inner = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
