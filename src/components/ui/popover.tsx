@@ -14,6 +14,7 @@ export function Popover({
   onClose,
   children,
   matchWidth = true,
+  align = 'start',
   className = '',
 }: {
   anchor: RefObject<HTMLElement | null>;
@@ -21,6 +22,7 @@ export function Popover({
   children: ReactNode;
   /** Pelo menos da largura do campo (listas). */
   matchWidth?: boolean;
+  align?: 'start' | 'end';
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -45,7 +47,8 @@ export function Popover({
     if (height > room) el.style.maxHeight = `${room}px`;
     const wanted = above.current ? rect.top - GAP - el.offsetHeight : rect.bottom + GAP;
     el.style.top = `${Math.max(top + EDGE, Math.min(wanted, bottom - EDGE - el.offsetHeight))}px`;
-    el.style.left = `${Math.max(EDGE, Math.min(rect.left, document.documentElement.clientWidth - EDGE - el.offsetWidth))}px`;
+    const left = align === 'end' ? rect.right - el.offsetWidth : rect.left;
+    el.style.left = `${Math.max(EDGE, Math.min(left, document.documentElement.clientWidth - EDGE - el.offsetWidth))}px`;
   }
   const update = useEffectEvent(place);
 

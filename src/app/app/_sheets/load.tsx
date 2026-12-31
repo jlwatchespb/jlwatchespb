@@ -8,6 +8,9 @@ import { isSheet } from '@/components/ui/sheet-path';
 import { DialogHeader } from '@/components/ui/responsive-dialog';
 import { ButtonLink } from '@/components/ui/button';
 import { Row } from '@/components/ui/layout';
+import { DealEditor } from '@/components/app/deal-editor';
+import { DealTabs } from '@/components/app/finance/deal-tabs';
+import { todayISO } from '@/lib/domain/loan-plan';
 import { FeedbackForm } from '@/components/app/account-privacy-actions';
 import { ProfileForm, PasswordForm, StoreForm } from '@/components/app/account-forms';
 import { MemberCard, NewMemberForm } from '@/components/app/team-panel';
@@ -21,7 +24,6 @@ import NewItem from './new-item';
 import Purchase from './purchase';
 import NewPurchase from './new-purchase';
 import Loan from './loan';
-import NewLoan from './new-loan';
 import Sale from './sale';
 import Trade from './trade';
 import Receive from './receive';
@@ -41,32 +43,41 @@ export async function loadSheet(href: string) {
     case 'compras':
       return id === 'nova' ? NewPurchase() : Purchase(props);
     case 'emprestimos':
-      return id === 'novo' ? NewLoan(props) : Loan(props);
+      return id === 'novo' ? null : Loan(props);
     case 'vendas':
-      return Sale(props);
+    case 'negocios': {
+      if (module === 'vendas' && id === 'nova') return Sale(props);
+      const { supabase } = await requireSession();
+      const [deal] = await listDeals(supabase, id);
+      if (!deal) return null;
+      if (edit === 'editar') return <DealEditor deal={deal} today={todayISO()} />;
+      return (
+        <>
+          <DialogHeader title={deal.title} subtitle={deal.typeLabel + ' · ' + formatDate(deal.date)} />
+          <DealTabs
+            id={deal.id}
+            general={
+              <>
+                <Row label="Cliente" value={deal.customerName} />
+                <Row label="Total" value={formatBRL(deal.totalValue)} strong />
+                {deal.received > 0 && <Row label="Recebido" value={formatBRL(deal.received)} />}
+                {deal.toReceive > 0 && <Row label="A receber" value={formatBRL(deal.toReceive)} tone="amber" />}
+                {deal.paid > 0 && <Row label="Pago" value={formatBRL(deal.paid)} />}
+                {deal.toPay > 0 && <Row label="A pagar" value={formatBRL(deal.toPay)} tone="rose" />}
+                {deal.notes && <p className="mt-4 whitespace-pre-wrap wrap-anywhere text-slate-300">{deal.notes}</p>}
+                <ButtonLink className="mt-4" href={`/app/clientes/${deal.customerId}`}>
+                  Ver cliente
+                </ButtonLink>
+              </>
+            }
+          />
+        </>
+      );
+    }
     case 'trocas':
       return Trade(props);
     case 'receber':
       return Receive(props);
-    case 'negocios': {
-      const { supabase } = await requireSession();
-      const [deal] = await listDeals(supabase, id);
-      if (!deal) return null;
-      return (
-        <>
-          <DialogHeader title={deal.title} subtitle={deal.typeLabel + ' · ' + formatDate(deal.date)} />
-          <Row label="Cliente" value={deal.customerName} />
-          <Row label="Total" value={formatBRL(deal.totalValue)} strong />
-          {deal.received > 0 && <Row label="Recebido" value={formatBRL(deal.received)} />}
-          {deal.toReceive > 0 && <Row label="A receber" value={formatBRL(deal.toReceive)} tone="amber" />}
-          {deal.paid > 0 && <Row label="Pago" value={formatBRL(deal.paid)} />}
-          {deal.toPay > 0 && <Row label="A pagar" value={formatBRL(deal.toPay)} tone="rose" />}
-          <ButtonLink className="mt-4" href={`/app/clientes/${deal.customerId}`}>
-            Ver cliente
-          </ButtonLink>
-        </>
-      );
-    }
     case 'conta': {
       const { supabase, user } = await requireSession();
       if (id === 'senha')
@@ -138,7 +149,7 @@ export async function loadSheet(href: string) {
             <NewMemberForm />
           </>
         );
-      const { data, error } = await supabase.from('profiles').select('id, full_name, email, is_active').eq('id', id).maybeSingle();
+      const { data, error } = await supabase.from('profiles').select('id, full_name, email, is_active').eq('id', id).is('removed_at', null).maybeSingle();
       if (error) throw error;
       if (!data) return null;
       return (

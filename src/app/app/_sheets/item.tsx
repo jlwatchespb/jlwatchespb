@@ -14,8 +14,8 @@ import { RecordTabs } from '@/components/ui/record-tabs';
 
 const statusTone = { available: 'emerald', trade_in: 'sky', reserved: 'amber', sold: 'neutral', preparing: 'violet', returned: 'neutral' } as const;
 
-export default async function ItemPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function ItemPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string; liberar?: string }> }) {
+  const [{ id }, { aba, liberar }] = await Promise.all([params, searchParams]);
   const { supabase } = await requireSession();
   const [detail, types] = await Promise.all([getItemDetail(supabase, id), listItemTypes(supabase)]);
   if (!detail) return null;
@@ -49,11 +49,12 @@ export default async function ItemPage({ params }: { params: Promise<{ id: strin
         {item.isProvisional && <ProvisionalItemPanel item={{ id: item.id, name: item.name }} stock={stock} />}
       </div>
       <RecordTabs
+        initial={aba === 'imagens' ? 1 : aba === 'custos' ? 2 : aba === 'historico' ? 3 : 0}
         sections={[
           {
             label: 'Dados',
             content: editable ? (
-              <ItemForm initial={item} types={types} />
+              <ItemForm initial={item} types={types} releaseReservation={liberar === '1' && item.status === 'reservado'} />
             ) : (
               <Card>
                 {attrs.map(([k, v]) => (

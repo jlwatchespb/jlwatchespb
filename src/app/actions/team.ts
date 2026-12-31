@@ -64,7 +64,7 @@ export async function setMemberActiveAction(memberId: string, active: boolean): 
   if (!admin) return { ok: false, error: UNAVAILABLE };
 
   // O perfil inativo já corta o acesso aos dados na hora; o bloqueio impede novos logins
-  const { data, error } = await admin.from('profiles').update({ is_active: active }).eq('id', memberId).select('id').maybeSingle();
+  const { data, error } = await admin.from('profiles').update({ is_active: active }).eq('id', memberId).is('removed_at', null).select('id').maybeSingle();
   if (error) return { ok: false, error: UNAVAILABLE };
   if (!data) return { ok: false, error: 'Usuário não encontrado.' };
   const { error: banError } = await admin.auth.admin.updateUserById(memberId, { ban_duration: active ? 'none' : BLOCKED });
@@ -86,6 +86,8 @@ export async function resetMemberPasswordAction(memberId: string, password: stri
   if (passwordError) return { ok: false, error: passwordError };
   const admin = createAdminClient();
   if (!admin) return { ok: false, error: UNAVAILABLE };
+  const { data: member, error: lookupError } = await session.supabase.from('profiles').select('id').eq('id', memberId).is('removed_at', null).maybeSingle();
+  if (lookupError || !member) return { ok: false, error: 'Usuário não encontrado.' };
   const { error } = await admin.auth.admin.updateUserById(memberId, { password });
   if (error) return { ok: false, error: UNAVAILABLE };
   await audit(session.supabase, session.user.id, memberId, 'RESET_USER_PASSWORD', {});

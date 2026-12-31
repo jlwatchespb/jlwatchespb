@@ -33,7 +33,8 @@ export interface ItemFormInitial {
 type NewImage = ItemImage & { file: File; path?: string };
 
 /** `forPurchase`: cadastro feito dentro de um pedido de compra. Custos e status vêm do pedido, então não são pedidos aqui. */
-export function ItemForm({ types, initial = {}, returnTo, forPurchase }: {
+export function ItemForm({ types, initial = {}, returnTo, forPurchase, releaseReservation }: {
+  releaseReservation?: boolean;
   types: ItemType[];
   initial?: ItemFormInitial;
   returnTo?: string;
@@ -46,7 +47,7 @@ export function ItemForm({ types, initial = {}, returnTo, forPurchase }: {
     category: initial.category ?? (editing ? '' : onlyItemType(types)),
     identifier: initial.identifier ?? '',
     description: initial.description ?? '',
-    status: initial.status ?? 'disponivel',
+    status: releaseReservation ? 'disponivel' : initial.status ?? 'disponivel',
   });
   const [cost, setCost] = useState(moneyInputValue(initial.acquisitionCost));
   const [price, setPrice] = useState(moneyInputValue(initial.targetSalePrice ?? undefined));

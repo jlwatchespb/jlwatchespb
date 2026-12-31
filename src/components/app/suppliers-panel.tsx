@@ -3,13 +3,14 @@
 import { useRef, useState, useTransition } from 'react';
 import { Globe, IdCard, Mail, MapPin, Phone, Truck } from 'lucide-react';
 import { saveSupplierAction, setSupplierActiveAction } from '@/app/actions/suppliers';
-import { isCompanyDocument, maskDocument, supplierName, type Supplier } from '@/lib/domain/suppliers';
+import { isCompanyDocument, maskDocument, supplierName, type Supplier, type SupplierOption } from '@/lib/domain/suppliers';
 import { cleanCnpj, isValidCnpj } from '@/lib/document';
 import { joinPhone } from '@/lib/countries';
 import type { CompanyResult } from '@/lib/lookup';
 import { AddressFields, CardTitle, consult, FormCard, IconButton, masked, phoneDraft, PhoneField, StatusText, type Status } from '@/components/app/contact-fields';
 import { DialogFooter, useDialog } from '@/components/ui/responsive-dialog';
-import { Button, ButtonLink } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
+import { RecordActions } from './record-actions';
 import { TextAreaField, TextField } from '@/components/ui/form';
 import { Alert, Badge, Card } from '@/components/ui/layout';
 
@@ -21,19 +22,20 @@ export function SupplierCard({ supplier }: { supplier: Supplier }) {
   const name = supplierName(supplier);
   const details = [supplier.document, [supplier.city, supplier.state].filter(Boolean).join('/'), supplier.phone].filter((v) => v && v !== name);
   return (
-    <Card>
-      <h3 className="font-semibold">
+    <Card className="relative">
+      <h3 className="font-semibold min-h-8 pr-11 wrap-anywhere">
         {name} {!supplier.is_active && <Badge>Desativado</Badge>}
       </h3>
       <p className="mt-1 text-sm text-slate-400">{details.join(' · ') || 'Só o nome cadastrado'}</p>
-      <ButtonLink variant="secondary" size="sm" className="mt-3" href={sheetOf(supplier.id)}>
-        Editar {name}
-      </ButtonLink>
+      <div className="absolute right-2 top-2">
+        <RecordActions kind="suppliers" recordId={supplier.id} name={name} links={[{ label: 'Editar', href: sheetOf(supplier.id) }]} />
+      </div>
     </Card>
   );
 }
 
-export function SupplierEditor({ supplier }: { supplier?: Supplier }) {
+/** `onCreated`: cadastro feito no meio de outro; recebe o fornecedor novo no lugar de abrir a ficha dele. */
+export function SupplierEditor({ supplier, onCreated }: { supplier?: Supplier; onCreated?: (supplier: SupplierOption) => void }) {
   const { onSaved } = useDialog();
   const [f, setF] = useState({
     title: supplier?.title ?? '',
@@ -90,8 +92,11 @@ export function SupplierEditor({ supplier }: { supplier?: Supplier }) {
       setError(null);
       try {
         const res = await action();
-        if (res.ok) onSaved(message, sheetOf(res.id ?? supplier!.id));
-        else setError(res.error);
+        if (!res.ok) setError(res.error);
+        else if (onCreated && res.id) {
+          const text = (value: string) => value.trim() || null;
+          onCreated({ id: res.id, name: supplierName({ title: text(f.title), legal_name: text(f.legal_name), document: text(f.document) }), document: text(f.document) });
+        } else onSaved(message, sheetOf(res.id ?? supplier!.id));
       } catch {
         setError(OFFLINE);
       }

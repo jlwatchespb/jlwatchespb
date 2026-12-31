@@ -7,6 +7,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { CUSTOMER_COLUMNS, type CustomerRecord } from '@/lib/domain/customers';
 import { photoPaths } from '@/lib/domain/item-photos';
 import { valuesOf, type FieldValues } from '@/lib/domain/item-fields';
+import { itemTypeName, listItemTypes, type ItemType } from '@/lib/domain/item-types';
+import type { PersonType } from '@/lib/document';
 import { formatBRL } from '@/lib/format';
 import { todayISO } from '@/lib/domain/loan-plan';
 import {
@@ -211,6 +213,10 @@ export interface CustomerListItem {
   tradeName: string | null;
   phone: string | null;
   document: string | null;
+  personType: PersonType;
+  email: string | null;
+  city: string | null;
+  state: string | null;
   isActive: boolean;
   owes: number;
   overdue: number;
@@ -221,7 +227,7 @@ export interface CustomerListItem {
 export async function listCustomers(supabase: SupabaseClient,): Promise<CustomerListItem[]> {
   const today = todayISO();
   const [customersRes, receivablesRes, overdueRes] = await Promise.all([
-    supabase.from('customers').select('id, name, trade_name, phone, document, is_active, is_provisional').order('name').limit(LIST_LIMIT),
+    supabase.from('customers').select('id, name, trade_name, phone, document, person_type, email, city, state, is_active, is_provisional').order('name').limit(LIST_LIMIT),
     supabase.from('receivables').select('customer_id, balance').in('status', ['pending', 'partially_paid']).gt('balance', 0),
     supabase
       .from('installments')
@@ -246,6 +252,10 @@ export async function listCustomers(supabase: SupabaseClient,): Promise<Customer
     tradeName: c.trade_name,
     phone: c.phone,
     document: c.document,
+    personType: c.person_type,
+    email: c.email,
+    city: c.city,
+    state: c.state,
     isActive: c.is_active,
     owes: owes.get(c.id) ?? 0,
     overdue: overdue.get(c.id) ?? 0,
@@ -291,6 +301,7 @@ export async function getCustomerDetail(supabase: SupabaseClient, customerId: st
       .from('settlements')
       .select('id, kind, amount, created_at, reversal_of, adjustment_type, payment_method, receivable_id, payable_id')
       .eq('customer_id', customerId)
+      .eq('replaced', false)
       .order('created_at', { ascending: false })
       .limit(200),
   ]);
@@ -348,6 +359,7 @@ export interface StockItemView {
   statusKey: ItemStatusKey;
   statusLabel: string;
   receivedInTrade: boolean;
+  linkedToPurchase: boolean;
   /** Vendida sem estar no estoque: pode ser vinculada a uma mercadoria do estoque ou confirmada. */
   isProvisional: boolean;
   /** Custo não informado: o lucro da venda ainda não conta. */
@@ -372,13 +384,14 @@ type ItemRow = {
   created_at: string;
   is_provisional: boolean;
   cost_pending: boolean;
+  purchase_item_id: string | null;
   item_costs?: Array<{ amount: number }>;
   deal_items?: Array<{ direction: string }>;
 };
 
 const ITEM_SELECT =
   'id, name, category, brand, model, identifier, attributes, description, acquisition_cost, ' +
-  'target_sale_price, status, photo_url, created_at, is_provisional, cost_pending, item_costs(amount), deal_items(direction)';
+  'target_sale_price, status, photo_url, created_at, is_provisional, cost_pending, purchase_item_id, item_costs(amount), deal_items(direction)';
 
 async function signedPhotoUrls(supabase: SupabaseClient, paths: string[]): Promise<Map<string, string>> {
   const map = new Map<string, string>();
@@ -415,6 +428,7 @@ function toStockItem(r: ItemRow, photos: Map<string, string>): StockItemView {
     statusKey: status.key,
     statusLabel: status.label,
     receivedInTrade,
+    linkedToPurchase: !!r.purchase_item_id,
     isProvisional: !!r.is_provisional,
     costPending: !!r.cost_pending,
     photoUrl: r.photo_url ? photos.get(r.photo_url) ?? null : null,
@@ -432,14 +446,15 @@ export async function listStock(supabase: SupabaseClient, statuses?: string[]): 
   return rows.map((r) => toStockItem(r, photos));
 }
 
+const productCard = (i: StockItemView, types: ItemType[]): ProductCard => ({
+  brand: i.brand, model: i.model, identifier: i.identifier, description: i.description, typeName: itemTypeName(types, i.category), statusLabel: i.statusLabel, photoUrl: i.photoUrl,
+});
+
 /** Mercadoria que pode entrar num pedido de compra. */
-export interface PurchaseProduct {
+export interface PurchaseProduct extends ProductCard {
   id: string;
   name: string;
-  detail: string;
   category: string | null;
-  statusLabel: string;
-  photoUrl: string | null;
   targetSalePrice: number | null;
   /** Valor de compra atual; null quando ainda não tem. */
   currentCost: number | null;
@@ -447,12 +462,15 @@ export interface PurchaseProduct {
 
 /** Tudo o que está no estoque, menos o que já é de outro pedido (cancelado não conta). */
 export async function listPurchaseProducts(supabase: SupabaseClient, purchaseId?: string): Promise<PurchaseProduct[]> {
-  const { data, error } = await supabase
-    .from('items')
-    .select(ITEM_SELECT + ', purchase_items(purchase_id, purchases(purchase_statuses(stage)))')
-    .in('status', ['disponivel', 'reservado', 'em_preparacao'])
-    .order('created_at', { ascending: false })
-    .limit(LIST_LIMIT);
+  const [{ data, error }, types] = await Promise.all([
+    supabase
+      .from('items')
+      .select(ITEM_SELECT + ', purchase_items(purchase_id, purchases(purchase_statuses(stage)))')
+      .in('status', ['disponivel', 'reservado', 'em_preparacao'])
+      .order('created_at', { ascending: false })
+      .limit(LIST_LIMIT),
+    listItemTypes(supabase),
+  ]);
   if (error) throw new Error(`Falha ao consultar mercadorias: ${error.message}`);
   const rows = ((data ?? []) as unknown as Array<ItemRow & { purchase_items: { purchase_id: string; purchases: { purchase_statuses: { stage: string } } } | null }>).filter(
     ({ purchase_items: line }) => !line || line.purchase_id === purchaseId || line.purchases.purchase_statuses.stage === 'cancelado'
@@ -461,8 +479,7 @@ export async function listPurchaseProducts(supabase: SupabaseClient, purchaseId?
   return rows.map((r) => {
     const item = toStockItem(r, photos);
     return {
-      id: item.id, name: item.name, detail: [item.brand, item.model, item.identifier].filter(Boolean).join(' · '), category: item.category,
-      statusLabel: item.statusLabel, photoUrl: item.photoUrl, targetSalePrice: item.targetSalePrice, currentCost: item.costPending ? null : item.acquisitionCost,
+      ...productCard(item, types), id: item.id, name: item.name, category: item.category, targetSalePrice: item.targetSalePrice, currentCost: item.costPending ? null : item.acquisitionCost,
     };
   });
 }
@@ -518,6 +535,8 @@ export async function getItemDetail(supabase: SupabaseClient, itemId: string): P
 
 export interface DealCardView {
   id: string;
+  notes: string | null;
+  updatedAt: string;
   type: 'venda' | 'troca' | 'compra' | 'outro';
   typeLabel: string;
   title: string;
@@ -535,17 +554,19 @@ export async function listDeals(supabase: SupabaseClient, dealId?: string): Prom
   const query = supabase
     .from('deals')
     .select(
-      'id, deal_type, deal_date, created_at, total_value, customer_id, customers(name), deal_items(direction, items(name)), ' +
+      'id, deal_type, deal_date, created_at, updated_at, notes, total_value, customer_id, customers(name), deal_items(direction, items(name)), ' +
         'receivables(balance), payables(balance), cash_movements(direction, amount, reversal_of)'
     );
   // Uma ficha por link direto pode ser anterior à janela de resultados da lista.
-  const { data, error } = await (dealId ? query.eq('id', dealId) : query.order('created_at', { ascending: false }).limit(LIST_LIMIT));
-  if (error) throw new Error(`Falha ao consultar negócios: ${error.message}`);
+  const { data, error } = await (dealId ? query.eq('id', dealId) : query.is('removed_at', null).order('created_at', { ascending: false }).limit(LIST_LIMIT));
+  if (error) throw new Error(`Falha ao consultar vendas: ${error.message}`);
 
   type Row = {
     id: string;
     deal_type: string;
     deal_date: string;
+    notes: string | null;
+    updated_at: string;
     total_value: number;
     customer_id: string;
     customers: { name: string } | null;
@@ -564,8 +585,10 @@ export async function listDeals(supabase: SupabaseClient, dealId?: string): Prom
     return {
       id: d.id,
       type,
-      typeLabel: type === 'venda' ? 'Venda' : type === 'troca' ? 'Troca' : type === 'compra' ? 'Compra' : 'Negócio',
-      title: type === 'troca' ? `${out || '?'} ⇄ ${inn || '?'}` : type === 'compra' ? inn || 'Mercadoria' : out || 'Negócio',
+      notes: d.notes,
+      updatedAt: d.updated_at,
+      typeLabel: type === 'venda' ? 'Venda' : type === 'troca' ? 'Troca' : type === 'compra' ? 'Compra' : 'Operação',
+      title: type === 'troca' ? `${out || '?'} ⇄ ${inn || '?'}` : type === 'compra' ? inn || 'Mercadoria' : out || 'Mercadoria',
       customerId: d.customer_id,
       customerName: d.customers?.name ?? '',
       date: d.deal_date,
@@ -662,7 +685,7 @@ function toLoanView(l: LoanRow, today: string): LoanView {
 }
 
 export async function listLoans(supabase: SupabaseClient,): Promise<LoanView[]> {
-  const { data, error } = await supabase.from('loan_contracts').select(LOAN_SELECT).order('created_at', { ascending: false }).limit(LIST_LIMIT);
+  const { data, error } = await supabase.from('loan_contracts').select(LOAN_SELECT).is('removed_at', null).order('created_at', { ascending: false }).limit(LIST_LIMIT);
   if (error) throw new Error(`Falha ao consultar empréstimos: ${error.message}`);
   const today = todayISO();
   return ((data ?? []) as unknown as LoanRow[]).map((l) => toLoanView(l, today));
@@ -680,17 +703,46 @@ export interface CustomerOption {
   name: string;
   tradeName?: string | null;
   phone: string | null;
+  document: string | null;
+  personType?: PersonType;
+  email?: string | null;
+  city?: string | null;
+  state?: string | null;
   owes: number;
   isProvisional?: boolean;
   isActive?: boolean;
 }
 
 export async function listCustomerOptions(supabase: SupabaseClient,): Promise<CustomerOption[]> {
-  const list = await listCustomers(supabase);
-  return list.map((c) => ({ id: c.id, name: c.name, tradeName: c.tradeName, phone: c.phone, owes: c.owes, isProvisional: c.isProvisional, isActive: c.isActive }));
+  return listCustomers(supabase);
 }
 
-export interface ItemOption {
+export interface UserOption {
+  id: string;
+  name: string;
+  email: string | null;
+  phone?: string | null;
+}
+
+/** Usuários com acesso ativo. */
+export async function listUserOptions(supabase: SupabaseClient): Promise<UserOption[]> {
+  const { data, error } = await supabase.from('profiles').select('id, full_name, email, phone').eq('is_active', true).is('removed_at', null).order('full_name');
+  if (error) throw new Error(`Falha ao consultar usuários: ${error.message}`);
+  return data.map((u) => ({ id: u.id, name: u.full_name || u.email || 'Usuário', email: u.email, phone: u.phone }));
+}
+
+/** O que os seletores mostram de uma mercadoria, além do nome e do preço. */
+export interface ProductCard {
+  brand: string | null;
+  model: string | null;
+  identifier: string | null;
+  description: string | null;
+  typeName: string | null;
+  statusLabel: string;
+  photoUrl: string | null;
+}
+
+export interface ItemOption extends Partial<ProductCard> {
   id: string;
   name: string;
   detail: string;
@@ -703,12 +755,13 @@ export interface ItemOption {
 }
 
 export async function listAvailableItemOptions(supabase: SupabaseClient,): Promise<ItemOption[]> {
-  const items = await listStock(supabase, ['disponivel']);
+  const [items, types] = await Promise.all([listStock(supabase, ['disponivel']), listItemTypes(supabase)]);
   return items.map((i) => ({
     id: i.id,
     name: i.name,
     detail: [i.brand, i.model, i.identifier].filter(Boolean).join(' · '),
     totalCost: i.totalCost,
     targetSalePrice: i.targetSalePrice,
+    ...productCard(i, types),
   }));
 }

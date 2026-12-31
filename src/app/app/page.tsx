@@ -27,16 +27,16 @@ export default async function HomePage() {
     <div>
       <h1 className="text-2xl font-bold text-white">{name ? `Olá, ${name}` : 'Olá'}</h1>
       <section aria-label="Resumo" className="mt-7 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Link href="/app/clientes" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
+        <Link href="/app/financeiro?aba=in" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
           <Stat label="A receber" value={money(indicators?.naRua)} tone="amber" />
         </Link>
-        <Link href="/app/clientes?filtro=atrasados" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
+        <Link href="/app/financeiro?aba=in&situacao=overdue" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
           <Stat label="Atrasado" value={money(indicators?.atrasado)} tone="rose" />
         </Link>
         <Link href="/app/estoque" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
           <Stat label="Em mercadoria" value={money(indicators?.emMercadoria)} tone="sky" />
         </Link>
-        <Link href="/app/negocios" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
+        <Link href="/app/vendas" className="rounded-2xl border border-white/10 bg-slate-900/70 p-4 hover:border-white/20">
           <Stat label="Ganhei este mês" value={money(indicators?.quantoGanhouMes)} tone="emerald" />
         </Link>
       </section>
@@ -54,8 +54,8 @@ export default async function HomePage() {
       <div className="grid grid-cols-2 gap-3 lg:hidden">
         <SmallShortcut href="/app/clientes" icon={<Users className="h-6 w-6" aria-hidden />} label="Clientes" />
         <SmallShortcut href="/app/estoque" icon={<Package className="h-6 w-6" aria-hidden />} label="Estoque" />
-        <SmallShortcut href="/app/negocios" icon={<Receipt className="h-6 w-6" aria-hidden />} label="Negócios" />
-        <SmallShortcut href="/app/emprestimos" icon={<Landmark className="h-6 w-6" aria-hidden />} label="Empréstimos" />
+        <SmallShortcut href="/app/vendas" icon={<Receipt className="h-6 w-6" aria-hidden />} label="Vendas" />
+        <SmallShortcut href="/app/financeiro" icon={<Landmark className="h-6 w-6" aria-hidden />} label="Financeiro" />
       </div>
     </div>
   );

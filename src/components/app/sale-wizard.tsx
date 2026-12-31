@@ -5,15 +5,16 @@ import { useDialog } from '@/components/ui/responsive-dialog';
 import { useState } from 'react';
 import { createSaleAction } from '@/app/actions/deals';
 import type { CustomerOption, ItemOption } from '@/lib/domain/app-data';
-import { PAYMENT_METHOD_OPTIONS } from '@/lib/domain/views';
+import { usePaymentFields } from './finance/payment-fields';
 import { checkInstallmentPlan, saleRemaining } from '@/lib/domain/manual-plan';
-import { formatBRL, moneyInputValue, parseMoneyInput } from '@/lib/format';
+import { formatBRL, formatPhone, moneyInputValue, parseMoneyInput } from '@/lib/format';
 import { toCents } from '@/lib/finance/money';
-import type { PaymentMethod } from '@/types/domain';
-import { CustomerPicker, ItemPicker } from '@/components/app/pickers';
+import { SelectorField } from '@/components/app/selects/record-select';
+import { CustomerSelect } from '@/components/app/selects/customer-select';
+import { ProductSelect } from '@/components/app/selects/product-select';
 import { DoneScreen, InstallmentPlanner, newInstallmentDraft, WizardStep, describeSchedule } from '@/components/app/wizard';
 import { Alert, Card, Row } from '@/components/ui/layout';
-import { Choice, MoneyField, TextField } from '@/components/ui/form';
+import { MoneyField, TextField } from '@/components/ui/form';
 
 const TOTAL_STEPS = 5;
 
@@ -40,7 +41,7 @@ export function SaleWizard({
 
   const [useCash, setUseCash] = useState(false);
   const [cash, setCash] = useState('');
-  const [method, setMethod] = useState<PaymentMethod>('pix');
+  const payment = usePaymentFields();
   const [useDebt, setUseDebt] = useState(false);
   const [plan, setPlan] = useState(newInstallmentDraft(today));
   const [useItemIn, setUseItemIn] = useState(false);
@@ -81,7 +82,7 @@ export function SaleWizard({
       itemId: item.isNew ? undefined : item.id,
       newItem: item.isNew ? { name: item.name, acquisitionCost: item.knownCost } : undefined,
       totalValue: totalCents / 100,
-      paymentMethod: method,
+      paymentMethod: payment.method, accountId: payment.accountId, methodId: payment.methodId,
       cashInflow: cashCents > 0 ? cashCents / 100 : undefined,
       itemIn: useItemIn ? { name: itemInName.trim(), evaluatedValue: itemInCents / 100 } : undefined,
       receivable: useDebt
@@ -127,7 +128,9 @@ export function SaleWizard({
   if (step === 1) {
     return (
       <WizardStep summary={summary} step={1} total={TOTAL_STEPS} title="Para quem você vendeu?" onNext={() => setStep(2)} nextDisabled={!customer}>
-        <CustomerPicker customers={customers} selectedId={customer?.id ?? null} onSelect={(c) => { setCustomer(c); setStep(2); }} />
+        <SelectorField label="Cliente" placeholder="Selecionar cliente" required value={customer?.name} detail={formatPhone(customer?.phone)}>
+          {(close) => <CustomerSelect customers={customers} selected={customer} onSelect={(c) => { setCustomer(c); setStep(2); }} onClose={close} />}
+        </SelectorField>
       </WizardStep>
     );
   }
@@ -135,16 +138,21 @@ export function SaleWizard({
   if (step === 2) {
     return (
       <WizardStep summary={summary} step={2} total={TOTAL_STEPS} title="O que você vendeu?" onBack={() => setStep(1)} onNext={() => setStep(3)} nextDisabled={!item}>
-        <ItemPicker
-          items={items}
-          allowUnstocked
-          selectedId={item?.id ?? null}
-          onSelect={(i) => {
-            setItem(i);
-            if (!total && i.targetSalePrice) setTotal(moneyInputValue(i.targetSalePrice));
-            setStep(3);
-          }}
-        />
+        <SelectorField label="Mercadoria" placeholder="Selecionar mercadoria" required value={item?.name} detail={item?.detail}>
+          {(close) => (
+            <ProductSelect
+              items={items}
+              allowUnstocked
+              selected={item}
+              onSelect={(i) => {
+                setItem(i);
+                if (!total && i.targetSalePrice) setTotal(moneyInputValue(i.targetSalePrice));
+                setStep(3);
+              }}
+              onClose={close}
+            />
+          )}
+        </SelectorField>
       </WizardStep>
     );
   }
@@ -178,7 +186,7 @@ export function SaleWizard({
           {useCash ? (
             <div className="space-y-3 rounded-2xl border border-white/10 bg-white/3 p-4">
               <MoneyField label="Quanto ele pagou agora" value={cash} onChange={setCash} autoFocus />
-              <Choice label="Forma" value={method} onChange={setMethod} options={PAYMENT_METHOD_OPTIONS} columns={4} />
+              {payment.fields}
             </div>
           ) : null}
           <Toggle checked={useItemIn} onChange={setUseItemIn} label="Deu uma mercadoria" />
@@ -208,7 +216,7 @@ export function SaleWizard({
         <Row label="Cliente" value={customer?.name} />
         <Row label="Mercadoria" value={item?.name} />
         <Row label="Valor" value={formatBRL(totalCents / 100)} strong />
-        {cashCents > 0 ? <Row label={`Recebido (${PAYMENT_METHOD_OPTIONS.find((m) => m.value === method)?.label})`} value={formatBRL(cashCents / 100)} tone="emerald" /> : null}
+        {cashCents > 0 ? <Row label={`Recebido (${payment.name})`} value={formatBRL(cashCents / 100)} tone="emerald" /> : null}
         {itemInCents > 0 ? <Row label={`Recebeu: ${itemInName}`} value={formatBRL(itemInCents / 100)} /> : null}
         {useDebt ? <Row label="A receber" value={describeSchedule(planCount!, toCents(planValue!), plan.firstDueDate)} tone="amber" /> : null}
       </Card>

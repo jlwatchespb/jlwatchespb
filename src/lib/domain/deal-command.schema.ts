@@ -75,6 +75,8 @@ export const CashMovementSchema = z.object({
   direction: FlowDirectionSchema,
   amount: z.number().positive('Valor monetário em dinheiro/pix deve ser maior que zero.'),
   method: PaymentMethodSchema.default('pix'),
+  accountId: z.string().uuid().optional(),
+  methodId: z.string().uuid().optional(),
   notes: z.string().optional(),
 });
 

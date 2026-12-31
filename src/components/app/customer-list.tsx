@@ -1,5 +1,6 @@
 'use client';
 import { Records, RecordLink, Cell } from '@/components/ui/records';
+import { RecordActions } from './record-actions';
 import { useState } from 'react';
 import { Search } from 'lucide-react';
 import type { CustomerListItem } from '@/lib/domain/app-data';
@@ -63,7 +64,7 @@ export function CustomerList({ customers, initialFilter = 'todos' }: { customers
       {visible.length === 0 ? (
         <p className="py-6 text-center text-base text-slate-400">{query ? `Nenhum cliente com “${query}”.` : 'Nenhum cliente neste filtro.'}</p>
       ) : (
-        <Records label="Lista de clientes" columns={['Cliente', 'Telefone', 'Em aberto', 'Atrasado']}>
+        <Records label="Lista de clientes" columns={['Cliente', 'Telefone', 'Em aberto', 'Atrasado', 'Ações']}>
           {visible.map((c) => (
             <tr key={c.id}>
               <Cell label="Cliente">
@@ -77,6 +78,15 @@ export function CustomerList({ customers, initialFilter = 'todos' }: { customers
               </Cell>
               <Cell label="Atrasado">
                 <span className={c.overdue ? 'text-rose-300' : ''}>{formatBRL(c.overdue)}</span>
+              </Cell>
+              <Cell label="Ações">
+                <RecordActions
+                  kind="customers"
+                  recordId={c.id}
+                  name={c.name}
+                  blocked={c.owes > 0 ? 'Este cliente tem saldo em aberto. O cadastro precisa ser mantido para preservar o histórico.' : undefined}
+                  links={[{ label: 'Editar', href: `/app/clientes/${c.id}` }]}
+                />
               </Cell>
             </tr>
           ))}

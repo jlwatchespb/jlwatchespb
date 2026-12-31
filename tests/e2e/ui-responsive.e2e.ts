@@ -18,7 +18,6 @@ import { createCustomer } from '../../src/lib/domain/customers';
 import { createItem } from '../../src/lib/domain/items';
 import { buildManualSaleCommand } from '../../src/lib/domain/manual-deal-commands';
 import { executeDealCommand } from '../../src/lib/domain/command-executor';
-import { createLoanContract } from '../../src/lib/domain/loans';
 
 const BASE = (process.env.UI_BASE_URL || 'http://localhost:3100').replace(/\/$/, '');
 const SHOTS = process.env.UI_SCREENSHOT_DIR;
@@ -114,9 +113,6 @@ test('setup: usuário com cliente, estoque, venda parcelada e empréstimo', asyn
   const sale = buildManualSaleCommand({ customerId: ids.carlos, itemId: ids.iphone, totalValue: 3200, cashInflow: 1000, paymentMethod: 'pix', receivable: { totalAmount: 2200, installmentsCount: 4, installmentValue: 550 } });
   assert.ok(sale.ok);
   if (sale.ok) assert.ok((await executeDealCommand(sale.command, { supabase: user.client, userId: user.id, source: 'MANUAL_WEB' })).success);
-  const loan = await createLoanContract(user.client, { customerId: ids.carlos, principal: 2000, interestType: 'fixed_amount', interestAmount: 500, installmentsCount: 5, source: 'manual' });
-  assert.ok(loan.success);
-  ids.loan = loan.loanContractId!;
   const avulso = await createCustomer(user.client, user.id, { name: 'Zé da Feira' }, { provisional: true });
   assert.ok(avulso.ok);
   ids.avulso = avulso.ok ? avulso.customer.id : '';
@@ -132,6 +128,61 @@ test('setup: usuário com cliente, estoque, venda parcelada e empréstimo', asyn
   assert.ifError((await ssr.auth.signInWithPassword({ email: user.email, password: user.password })).error);
   cookies = [...jar.entries()].map(([name, value]) => ({ name, value, url: BASE }));
   browser = await chromium.launch({ executablePath: CHROME, headless: true });
+});
+
+test('Ações da linha de cliente exigem confirmação e atualizam a lista sem abrir a ficha', async () => {
+  for (const width of [390, 1440]) {
+    const name = `Cliente para excluir ${width}`;
+    const saved = await createCustomer(user.client, user.id, { name });
+    assert.ok(saved.ok);
+    const ctx = await authedContext(width);
+    const page = await ctx.newPage();
+    await open(page, '/app/clientes');
+    const trigger = page.getByRole('button', { name: `Ações de ${name}` });
+    const alert = page.getByRole('alertdialog');
+    const showAlert = async () => {
+      if (width < 1024) await trigger.tap();
+      else await trigger.press('Enter');
+      assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Editar', 'Excluir']);
+      await page.getByRole('menuitem', { name: 'Excluir' }).click();
+      await alert.getByText(name).waitFor();
+      assert.equal(new URL(page.url()).searchParams.has('ficha'), false);
+    };
+    await showAlert();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancelar');
+    await alert.getByRole('button', { name: 'Cancelar' }).click();
+    await alert.waitFor({ state: 'hidden' });
+    assert.ok(await trigger.isVisible());
+    await showAlert();
+    await alert.getByRole('button', { name: 'Excluir' }).click();
+    await trigger.waitFor({ state: 'detached', timeout: 15000 });
+    const { data, error } = await user.client.from('customers').select('id').eq('id', saved.customer.id);
+    assert.ifError(error);
+    assert.deepEqual(data, []);
+    await ctx.close();
+  }
+});
+
+test('Vendas abre nova venda e permite editar a venda da linha', async () => {
+  const ctx = await authedContext(1280);
+  const page = await ctx.newPage();
+  await open(page, '/app/vendas');
+  await page.getByRole('heading', { name: 'Vendas', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Nova venda', exact: true }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('heading', { name: 'Nova venda' }).waitFor();
+  await sheet.getByRole('button', { name: 'Fechar ficha' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  const row = page.getByRole('row').filter({ hasText: 'iPhone 13 128GB Preto' }).first();
+  await row.getByRole('button', { name: /^Ações de/ }).click();
+  assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Editar venda', 'Excluir']);
+  await page.getByRole('menuitem', { name: 'Editar venda' }).click();
+  await sheet.getByLabel('Observações').fill('Teste de edição');
+  await sheet.getByRole('button', { name: 'Salvar alterações' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  await row.getByRole('link').dblclick();
+  await sheet.getByText('Teste de edição').waitFor();
+  await ctx.close();
 });
 
 test('proteção de rotas no navegador: sem sessão → login com next; logado no /login → /app', async () => {
@@ -158,12 +209,10 @@ const ROUTES = () => [
   `/app/estoque/${ids.iphone}`,
   '/app/vendas/nova',
   '/app/trocas/nova',
-  '/app/emprestimos',
-  '/app/emprestimos/novo',
-  `/app/emprestimos/${ids.loan}`,
-  `/app/emprestimos/${ids.loan}/contrato`,
+  '/app/financeiro',
+  '/app/configuracoes/financeiro',
   `/app/receber?cliente=${ids.carlos}`,
-  '/app/negocios',
+  '/app/vendas',
   '/app/compras',
   '/app/compras/nova',
   '/app/conta',
@@ -192,8 +241,9 @@ for (const device of DEVICES) {
     const ctx = await authedContext(device.width, device.height);
     const page = await ctx.newPage();
     const scale = scaleOf(device.width);
-    await open(page, '/app/emprestimos/novo');
-    const fields = ['Valor emprestado', 'Data', 'Taxa sobre o valor (%)', 'Quantidade de parcelas', 'Primeiro vencimento'];
+    await open(page, '/app/financeiro');
+    await page.getByRole('button', {name:'Nova transação'}).click();
+    const fields = ['Valor total', 'Competência', 'Descrição', 'Data do pagamento'];
     const layout = await page.evaluate((labels) => {
       const controls = labels.map((label) => {
         const input = [...document.querySelectorAll('input')].find((element) => element.labels?.[0]?.textContent?.trim().startsWith(label));
@@ -214,8 +264,8 @@ for (const device of DEVICES) {
       assert.ok(field.fontSize >= 16 * scale, `${device.name} ${field.label}: fonte ${field.fontSize}px`);
       assert.ok(!field.clipped, `${device.name} ${field.label}: campo cortado`);
     }
-    const startDate = page.getByLabel('Data', { exact: false }).first();
-    const firstDueDate = page.getByLabel('Primeiro vencimento');
+    const startDate = page.getByLabel('Data do pagamento');
+    const firstDueDate = page.getByLabel('Competência');
     const today = (await startDate.getAttribute('data-date'))!;
     assert.equal(await startDate.inputValue(), br(today));
     const shift = (iso: string, days: number) => {
@@ -373,7 +423,7 @@ test('celular: barra inferior sem voz; desktop: navegação lateral (sem barra i
   assert.equal(await m.getByRole('button', { name: /Falar|microfone/i }).count(), 0);
   assert.deepStrictEqual((await bottom.innerText()).split(/\s+/).filter(Boolean), ['Início', 'Clientes', 'Estoque', 'Conta']);
   // Atalhos grandes da Home continuam visíveis (a barra não substitui a Home)
-  for (const label of ['Nova venda', 'Receber pagamento', 'Novo cliente', 'Nova mercadoria', 'Emprestar dinheiro', 'Nova troca']) {
+  for (const label of ['Nova venda', 'Receber pagamento', 'Novo cliente', 'Nova mercadoria', 'Contas a pagar', 'Nova troca']) {
     assert.ok(await m.getByRole('link', { name: new RegExp(label) }).isVisible(), label);
   }
   await mobile.close();
@@ -758,7 +808,8 @@ test('Tipos dinâmicos: monta um tipo com todos os campos, reordena, e a mercado
   const ctx = await authedContext(390);
   const page = await ctx.newPage();
   await open(page, '/app/configuracoes/tipos');
-  await page.getByRole('link', { name: 'Editar Relógio' }).click();
+  await page.getByRole('button', { name: 'Ações de Relógio' }).click();
+  await page.getByRole('menuitem', { name: 'Editar' }).click();
   const tipo = page.getByRole('dialog');
   await tipo.getByRole('button', { name: /5\. Mecanismo/ }).click();
   await tipo.getByText('Automático + Corda', { exact: true }).waitFor();
@@ -1076,8 +1127,8 @@ test('Ficha de tamanho fixo: carregando, nas abas e entre fichas; lista aberta n
     await dialog.getByRole('button', { name: 'Histórico' }).click();
     assert.deepStrictEqual(await size(), loading, 'não muda entre as abas');
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `cliente-historico-${width}.png`) });
-    await dialog.getByRole('link', { name: 'Emprestar' }).click();
-    await dialog.getByRole('heading', { name: 'Emprestar dinheiro' }).waitFor();
+    await dialog.getByRole('link', { name: 'Nova venda' }).click();
+    await dialog.getByRole('heading', { name: 'Nova venda' }).waitFor();
     assert.deepStrictEqual(await size(), loading, 'não muda entre as fichas');
     await dialog.getByRole('button', { name: 'Voltar à ficha anterior' }).click();
 
@@ -1135,8 +1186,14 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   assert.strictEqual(await chosen(page, 'Moeda da compra'), 'USD');
   await page.getByLabel('País de origem').fill('Japão');
   assert.strictEqual(await chosen(page, 'Moeda da compra'), 'JPY');
-  await choose(page, 'Fornecedor', 'RukaEnvia');
+  await page.getByRole('button', { name: /^Fornecedor/ }).click();
+  const fornecedores = page.getByRole('dialog', { name: 'Selecionar fornecedor' });
+  await fornecedores.getByRole('searchbox').fill('ruka');
+  await fornecedores.getByRole('button', { name: /RukaEnvia/ }).click();
+  await fornecedores.waitFor({ state: 'hidden' });
   await page.getByLabel('Cotação do dia').fill('0,035');
+  await page.getByRole('button', { name: 'Salvar pedido' }).click();
+  await page.getByText('Adicione pelo menos uma mercadoria.').filter({ visible: true }).waitFor();
   await page.getByRole('button', { name: 'Adicionar mercadoria' }).click();
   const novo = page.getByRole('dialog', { name: 'Nova mercadoria' });
   await choose(novo, 'Tipo', 'Relógio');
@@ -1144,16 +1201,15 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   assert.equal(await novo.getByLabel('Valor de compra').count(), 0, 'o custo vem do pedido');
   await novo.getByRole('button', { name: 'Salvar e pôr no pedido' }).click();
   await novo.waitFor({ state: 'hidden' });
-  assert.ok(await chosen(page, 'Fornecedor'), 'o pedido não perde o que foi digitado');
+  await page.getByRole('button', { name: /^Fornecedor RukaEnvia/ }).waitFor(); // o pedido não perde o que foi escolhido
   await page.getByLabel('Valor da mercadoria').fill('24.035');
   await page.getByLabel('Frete').fill('1.370');
   await choose(page, 'Taxa de serviço em', 'Valor fixo');
   await page.getByLabel('Taxa de serviço', { exact: true }).fill('2.500');
   await page.getByLabel('Taxa de importação').fill('149,84');
   await page.getByLabel('Valor de venda').fill('2.500');
-  await page.getByRole('button', { name: 'Adicionar pessoa' }).click();
-  await page.getByLabel('Pessoa 1', { exact: true }).fill('Sócio Teste');
-  await page.getByText('R$ 1.126,52').first().waitFor();
+  assert.equal(await page.getByText('Quem pagou a compra').count(), 0);
+  await page.getByText('R$ 1.126,52').filter({ visible: true }).first().waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-form.png'), fullPage: true });
 
   await page.getByRole('button', { name: 'Selecionar do estoque' }).click();
@@ -1169,14 +1225,56 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   await page.getByLabel('Valor de venda').fill('2.600');
   await page.getByRole('button', { name: 'Salvar pedido' }).click();
   await page.waitForURL((url) => /^\/app\/compras\/[0-9a-f-]{36}$/.test(url.searchParams.get('ficha') ?? ''), { timeout: 15000 });
-  await page.getByRole('heading', { name: 'Mercadorias' }).waitFor();
+  await page.getByRole('button', { name: 'Anexos', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Mercadorias', exact: true }).click();
+  await page.getByRole('button', { name: /1\. Seiko SBTR021 Crono/ }).waitFor();
   if (SHOTS) {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('heading', { name: 'Mercadorias' }).evaluate((h) => h.scrollIntoView());
     await page.screenshot({ path: path.join(SHOTS, 'compra-varios-itens.png') });
     await page.setViewportSize({ width: 390, height: 844 });
   }
-  assert.strictEqual(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'entrada só depois de concluído');
+  await page.getByRole('button',{name:'Anexos',exact:true}).click();
+  await page.getByText('Anexar documentos').waitFor();
+  await page.getByRole('button',{name:'Financeiro',exact:true}).click();
+  await page.getByRole('button',{name:'Nova transação'}).click();
+  const tx = page.getByRole('dialog',{name:'Nova transação'});
+  await tx.getByLabel('Valor total').fill('100');
+  await tx.getByText('Fornecedor vinculado').waitFor();
+  await tx.getByRole('button',{name:'Selecionar usuário',exact:true}).click();
+  const usuarios = page.getByRole('dialog',{name:'Selecionar usuário'});
+  await usuarios.getByRole('list',{name:'Selecionar Usuário'}).getByRole('button').first().click();
+  await usuarios.waitFor({state:'hidden'});
+  await tx.getByText('Usuário vinculado').waitFor();
+  assert.ok(await tx.getByLabel('Nome do pagador/recebedor').isDisabled(), 'com cadastro vinculado, o nome vem dele');
+  await tx.getByRole('button',{name:'Desvincular',exact:true}).click();
+  await tx.getByLabel('Nome do pagador/recebedor').fill('João Entregador');
+  await tx.getByLabel('CPF/CNPJ do pagador/recebedor').fill('111.111.111-11');
+  await tx.getByRole('button',{name:'Registrar',exact:true}).click();
+  await tx.getByText('CPF do pagador/recebedor inválido. Confira os números.').waitFor();
+  await tx.getByLabel('CPF/CNPJ do pagador/recebedor').fill('529.982.247-25');
+  await tx.getByRole('button',{name:'Registrar',exact:true}).click();
+  await tx.waitFor({state:'hidden'});
+  await page.getByRole('progressbar',{name:'Percentual pago'}).waitFor();
+  await page.getByRole('button',{name:/^Ações de Pedido /}).first().click();
+  await page.getByRole('button',{name:'Editar',exact:true}).click();
+  const details = page.getByRole('dialog',{name:/Transação #/i});
+  await details.getByRole('heading',{name:'Operação e valores'}).waitFor();
+  const tabs = details.getByRole('navigation',{name:'Seções da transação'});
+  await tabs.getByRole('button',{name:'Pedido'}).waitFor();
+  assert.equal(await tabs.getByRole('button',{name:'Vínculos'}).count(), 0, 'a aba leva o nome do documento');
+  assert.equal(await details.getByLabel('Valor cobrado').inputValue(), '100');
+  await details.getByRole('button',{name:'Selecionar usuário',exact:true}).waitFor();
+  assert.equal(await details.getByLabel('Nome do pagador/recebedor').inputValue(), 'João Entregador');
+  await details.getByRole('button',{name:'Parcelas'}).click();
+  await details.getByText('Esta transação').waitFor();
+  await tabs.getByRole('button',{name:'Cliente'}).click();
+  await details.getByText('529.982.247-25').waitFor();
+  await tabs.getByRole('button',{name:'Pedido'}).click();
+  await details.getByRole('heading',{name:/^Pedido #/}).waitFor();
+  await details.getByRole('button',{name:'Histórico'}).click();
+  await details.getByText('Baixa registrada').waitFor();
+  await details.getByRole('button',{name:'Cancelar',exact:true}).click();
+  await page.getByRole('button',{name:'Geral',exact:true}).click();
   // O pedido em aberto já abre editável; salvar recarrega o mesmo pedido
   await page.getByLabel('Método de envio').fill('Correios');
   await page.getByRole('button', { name: /Salvar pedido/ }).click();
@@ -1185,17 +1283,39 @@ test('Compras: tipo cadastrado em Configurações → pedido com duas mercadoria
   assert.equal(await page.getByLabel('Método de envio').inputValue(), 'Correios');
   assert.strictEqual(await page.getByRole('button', { name: 'Voltar à ficha anterior' }).count(), 0);
 
-  await choose(page, 'Status do pedido', 'Concluído');
-  await page.getByRole('button', { name: 'Dar entrada no estoque' }).waitFor();
-  await page.getByLabel('Observações').fill('x');
-  assert.equal(await page.getByRole('button', { name: 'Dar entrada no estoque' }).count(), 0, 'com alteração por salvar, a entrada espera');
-  await page.getByLabel('Observações').fill('');
-  await page.getByRole('button', { name: 'Dar entrada no estoque' }).click();
-  await page.getByText('2 unidades').first().waitFor();
+  await page.getByRole('button', { name: 'Fechar ficha' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await open(page, '/app/compras');
+  const orderRow = page.getByRole('row').filter({ hasText: 'Seiko SBTR021 Crono' }).first();
+  await orderRow.getByRole('button', { name: /^Ações de/ }).click();
+  assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Editar', 'Excluir'], 'entrada só depois de concluído');
+  await page.keyboard.press('Escape');
+  await orderRow.getByRole('button', { name: /^Alterar status do pedido/ }).click();
+  const statusDialog = page.getByRole('dialog', { name: /^Alterar status do pedido/ });
+  assert.equal(await statusDialog.getByRole('combobox').count(), 1);
+  assert.equal(await statusDialog.getByLabel('Observações').count(), 0);
+  await choose(statusDialog, 'Status do pedido', 'Concluído');
+  await statusDialog.waitFor({ state: 'hidden' });
+  await orderRow.getByRole('button', { name: /Alterar status do pedido .*Concluído/ }).waitFor();
+  await orderRow.getByRole('button', { name: /^Ações de/ }).click();
+  assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Editar', 'Dar entrada no estoque', 'Excluir']);
+  await page.getByRole('menuitem', { name: 'Editar' }).click();
+  await page.getByLabel('Método de envio').waitFor();
+  assert.equal(await page.getByText('Dar entrada no estoque').count(), 0, 'a entrada fica só na lista');
+  await page.getByRole('button', { name: 'Fechar ficha' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await orderRow.getByRole('button', { name: /^Ações de/ }).click();
+  await page.getByRole('menuitem', { name: 'Dar entrada no estoque' }).click();
+  const entrada = page.getByRole('alertdialog', { name: /^Dar entrada no pedido/ });
+  await entrada.getByText('2 unidades').waitFor();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'compra-concluida.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Confirmar entrada' }).click();
+  await entrada.getByRole('button', { name: 'Confirmar entrada' }).click();
+  await entrada.waitFor({ state: 'hidden', timeout: 15000 });
+  await orderRow.getByText('No estoque').waitFor({ timeout: 15000 });
+  await orderRow.getByRole('link', { name: /^Pedido / }).dblclick();
   await page.getByText('Entrada no estoque feita.').waitFor({ timeout: 15000 });
   assert.strictEqual(await page.getByRole('link', { name: 'Editar pedido' }).count(), 0);
+  await page.getByRole('button', { name: 'Mercadorias', exact: true }).click();
   await page.getByRole('link', { name: 'Ver no estoque' }).first().click();
   await page.getByRole('button', { name: 'Histórico' }).click();
   await page.getByText(/Comprado no/).waitFor({ timeout: 15000 });
@@ -1298,7 +1418,7 @@ test('troca sem volta e consulta de negócio com acesso ao cliente', async () =>
   await open(page, '/app/negocios');
   const firstDeal = page.locator('.record-link').first();
   const href = await firstDeal.getAttribute('href');
-  assert.ok(href?.startsWith('/app/negocios/'));
+  assert.ok(href?.startsWith('/app/vendas/'));
   await firstDeal.dblclick();
   await sheet.getByRole('link', { name: 'Ver cliente' }).waitFor();
   await open(page, href!);
@@ -1308,20 +1428,19 @@ test('troca sem volta e consulta de negócio com acesso ao cliente', async () =>
   await ctx.close();
 });
 
-test('empréstimo abre contrato sem barra lateral na impressão', async () => {
+test('Financeiro abre uma transação avulsa e não oferece empréstimos', async () => {
   const ctx = await authedContext(1280);
   const page = await ctx.newPage();
-  await open(page, `/app/emprestimos/novo?cliente=${ids.carlos}`);
-  const sheet = page.getByRole('dialog');
-  await sheet.getByLabel('Valor emprestado').fill('1000');
-  await sheet.getByLabel(/Taxa sobre o valor/).fill('10');
-  await sheet.getByLabel('Quantidade de parcelas').fill('2');
-  await sheet.getByRole('button', { name: 'Revisar e confirmar' }).click();
-  await sheet.getByRole('button', { name: 'Confirmar', exact: true }).click();
-  await sheet.getByRole('link', { name: /Ver contrato/ }).click();
-  await page.waitForURL(/\/contrato/);
-  await page.emulateMedia({ media: 'print' });
-  await page.locator('aside').waitFor({ state: 'hidden' });
+  await open(page, '/app/financeiro');
+  assert.equal(await page.getByRole('link',{name:/emprestar|empréstimo/i}).count(),0);
+  await page.getByRole('button',{name:'Nova transação'}).click();
+  const sheet=page.getByRole('dialog',{name:'Nova transação'});
+  await sheet.getByRole('switch',{name:'Lançamento futuro'}).click();
+  await sheet.getByLabel('Valor total').fill('100');
+  await sheet.getByRole('button',{name:'Adicionar parcela',exact:true}).click();
+  await sheet.getByRole('button',{name:'Adicionar parcela',exact:true}).click();
+  assert.equal(await sheet.getByLabel('Valor da 3ª').inputValue(), '33,33');
+  await sheet.getByLabel('Primeiro vencimento').waitFor();
   await ctx.close();
 });
 

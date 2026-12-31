@@ -86,6 +86,7 @@ export async function trackTestUser(email: string): Promise<void> {
 
 // Ordem respeita FKs com ON DELETE RESTRICT (payments → installments, deals → customers).
 const CLEANUP_ORDER = [
+  'finance_documents',
   'payments',
   'adjustments',
   'cash_movements',
@@ -96,6 +97,7 @@ const CLEANUP_ORDER = [
   'loan_contract_documents',
   'loan_contracts',
   'payables',
+  'finance_entries',
   'conversation_context',
   'ai_interactions',
   'ai_telemetry',
@@ -113,6 +115,7 @@ export async function cleanupTestUsers(): Promise<void> {
   try {
     // Tabela a tabela para todos: um usuário pode ter recebido a dívida registrada por outro
     await db.query('BEGIN');
+    await db.query('DELETE FROM private.finance_requests WHERE actor = ANY($1)', [userIds]);
     for (const table of CLEANUP_ORDER) await db.query(`DELETE FROM public.${table} WHERE user_id = ANY($1)`, [userIds]);
     await db.query('DELETE FROM public.deal_items WHERE deal_id IN (SELECT id FROM public.deals WHERE user_id = ANY($1))', [userIds]);
     for (const table of ['deals', 'item_costs', 'items', 'customers']) await db.query(`DELETE FROM public.${table} WHERE user_id = ANY($1)`, [userIds]);
@@ -195,4 +198,20 @@ export async function seedItem(user: TestUser, name: string, acquisitionCost: nu
     .single();
   if (error) throw new Error(`seedItem: ${error.message}`);
   return data.id;
+}
+
+/** Somente para recriar dados históricos no banco descartável. A API não permite novos contratos. */
+export async function seedLegacyLoan(user: TestUser, payload: object) {
+  if (!createdUserIds.includes(user.id)) throw new Error('Usuário fora da base de testes.');
+  const db = dbClient();
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [user.id]);
+    const {rows} = await db.query('SELECT public.create_loan_contract($1::jsonb) AS result', [payload]);
+    await db.query('COMMIT');
+    return rows[0].result as { loan_contract_id: string; receivable_id: string; already_executed?: boolean };
+  } finally {
+    await db.end();
+  }
 }

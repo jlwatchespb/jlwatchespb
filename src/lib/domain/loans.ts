@@ -1,11 +1,7 @@
 // src/lib/domain/loans.ts
-// Empréstimo com juros: cadastro e cálculo das parcelas
-//   entrada → planLoan (termos + grade, domínio puro) → RPC create_loan_contract (atômica)
-// O banco confere juros, total e grade; pagamento, estorno e renegociação usam as RPCs de dívida já existentes.
-
-import type { SupabaseClient } from '@supabase/supabase-js';
+// Conversão de contratos para testes de compatibilidade com o histórico anterior.
 import { toReais } from '@/lib/finance/money';
-import { LoanPlan, LoanPlanInput, planLoan } from '@/lib/domain/loan-plan';
+import type { LoanPlan, LoanPlanInput } from '@/lib/domain/loan-plan';
 
 export { planLoan, todayISO } from '@/lib/domain/loan-plan';
 export type { LoanPlan } from '@/lib/domain/loan-plan';
@@ -31,38 +27,5 @@ export function buildLoanPayload(input: CreateLoanInput, plan: Extract<LoanPlan,
     source: input.source,
     idempotency_key: input.idempotencyKey || null,
     installments: schedule.map((s) => ({ installment_number: s.number, original_value: toReais(s.amountCents), due_date: s.dueDate })),
-  };
-}
-
-export interface CreateLoanResult {
-  success: boolean;
-  loanContractId?: string;
-  receivableId?: string;
-  alreadyExecuted?: boolean;
-  plan?: Extract<LoanPlan, { ok: true }>;
-  error?: string;
-  errorType?: 'validation' | 'database';
-}
-
-export async function createLoanContract(supabase: SupabaseClient, input: CreateLoanInput, now: Date = new Date()): Promise<CreateLoanResult> {
-  if (!input.customerId) return { success: false, error: 'Escolha o cliente.', errorType: 'validation' };
-  const plan = planLoan(input, now);
-  if (!plan.ok) return { success: false, error: plan.error, errorType: 'validation' };
-
-  const { data, error } = await supabase.rpc('create_loan_contract', { p_payload: buildLoanPayload(input, plan) });
-  if (error) {
-    return {
-      success: false,
-      error: 'Não consegui salvar o empréstimo. Nada foi gravado.',
-      errorType: 'database',
-    };
-  }
-  const res = data as { loan_contract_id: string; receivable_id: string; already_executed?: boolean };
-  return {
-    success: true,
-    loanContractId: res.loan_contract_id,
-    receivableId: res.receivable_id,
-    alreadyExecuted: !!res.already_executed,
-    plan,
   };
 }

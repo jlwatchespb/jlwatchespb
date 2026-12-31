@@ -1,13 +1,13 @@
 // Contas conferidas com a planilha da loja (frete somado uma vez só), outras moedas e validações do pedido.
 import assert from 'node:assert/strict';
-import { convertToCents, lineCost, purchaseError, purchaseTotals, serviceFromPercent, splitByPayers, type PurchaseInput, type PurchaseLine } from '../../src/lib/domain/purchases';
+import { convertToCents, lineCost, purchaseError, purchaseTotals, serviceFromPercent, type PurchaseInput, type PurchaseLine } from '../../src/lib/domain/purchases';
 import { COUNTRIES, CURRENCIES, currencyOfCountry, findCurrency, formatCurrency } from '../../src/lib/currencies';
 import { itemTypeOptions, type ItemType } from '../../src/lib/domain/item-types';
 import { parseRateInput } from '../../src/lib/format';
 
 const line = (over: Partial<PurchaseLine> = {}): PurchaseLine => ({
   itemType: 'relogio', brand: 'Seiko', model: 'SBTR021 Crono', color: null, quantity: 1, declaredValue: 4220, unitValue: 24035, servicePercent: null, serviceValue: 2500,
-  freightValue: 1370, importTax: 149.84, targetSalePrice: 2500, payers: [], ...over,
+  freightValue: 1370, importTax: 149.84, targetSalePrice: 2500, ...over,
 });
 const order = (over: Partial<PurchaseInput> = {}): PurchaseInput => ({
   orderedOn: '2026-11-30', expectedOn: '2027-01-01', originCountry: 'Japão', origin: null, shippingMethod: null, currency: 'JPY', exchangeRate: 0.035, notes: null, items: [line()], ...over,
@@ -27,11 +27,8 @@ assert.equal(convertToCents(1, 0.005), 1, 'meio centavo arredonda para cima, com
 assert.equal(convertToCents(1_000_000, 0.00021537), 21537, 'moeda fraca usa todas as casas da cotação');
 assert.equal(lineCost(line({ unitValue: 100, serviceValue: 0, freightValue: 12.5, importTax: 50 }), 5.4321).total, 661.11);
 
-const totals = purchaseTotals([line({ quantity: 2, payers: [{ name: 'Ana', percent: 50 }, { name: 'Bia', percent: 50 }] }), line({ targetSalePrice: null, payers: [{ name: 'ana ', percent: 100 }] })], 0.035);
+const totals = purchaseTotals([line({ quantity: 2 }), line({ targetSalePrice: null })], 0.035);
 assert.deepEqual([totals.units, totals.cost, totals.sale, totals.profit, totals.unpriced], [3, 3379.56, 5000, 2746.96, 1]);
-assert.deepEqual(totals.payers, [{ name: 'Ana', amount: 2253.04 }, { name: 'Bia', amount: 1126.52 }]);
-const thirds = splitByPayers(100, [{ name: 'a', percent: 33.33 }, { name: 'b', percent: 33.33 }, { name: 'c', percent: 33.34 }]);
-assert.equal(Math.round(thirds.reduce((acc, p) => acc + p.amount * 100, 0)), 10000, 'nenhum centavo some na divisão');
 
 assert.equal(purchaseError(order()), null);
 assert.match(purchaseError(order({ expectedOn: '2026-01-28' }))!, /previsão de entrega/);
@@ -49,7 +46,6 @@ assert.match(purchaseError(order({ items: [line(), line({ model: ' ' })] }))!, /
 assert.match(purchaseError(order({ items: [line({ unitValue: NaN })] }))!, /valor da mercadoria/);
 assert.match(purchaseError(order({ items: [line({ servicePercent: NaN })] }))!, /taxa de serviço/);
 assert.match(purchaseError(order({ items: [line({ quantity: 0 })] }))!, /quantidade/);
-assert.match(purchaseError(order({ items: [line({ payers: [{ name: 'Ana', percent: 60 }] })] }))!, /soma 60%/);
 assert.deepEqual([parseRateInput('0,035'), parseRateInput('0.0352'), parseRateInput('0'), parseRateInput('abc')], [0.035, 0.0352, null, null]);
 
 assert.ok(COUNTRIES.every((c) => findCurrency(currencyOfCountry(c)!)), 'todo país da lista tem moeda conhecida');

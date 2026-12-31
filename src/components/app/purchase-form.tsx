@@ -1,19 +1,21 @@
 'use client';
 // Compra de qualquer país: dados do pedido + várias mercadorias. O custo em reais aparece enquanto digita,
 // com a mesma conta que a entrada no estoque usa.
-import { useState } from 'react';
-import { toast } from 'sonner';
+import { useRef, useState, type FormEvent } from 'react';
+import { PurchaseTabs } from './finance/purchase-tabs';
 import { useDialog, DialogFooter } from '@/components/ui/responsive-dialog';
 import { ChevronDown, PackageSearch, Plus, Trash2 } from 'lucide-react';
 import { savePurchaseAction } from '@/app/actions/purchases';
 import { COUNTRIES, CURRENCIES, currencyOfCountry, findCurrency, formatCurrency } from '@/lib/currencies';
-import { supplierName, type Supplier } from '@/lib/domain/suppliers';
+import type { SupplierOption } from '@/lib/domain/suppliers';
 import { itemTypeOptions, type ItemType } from '@/lib/domain/item-types';
 import { lineCost, purchaseError, purchaseItemName, purchaseTotals, serviceFromPercent, type PurchaseInput, type PurchaseLine } from '@/lib/domain/purchases';
 import { NewProductDialog, SelectProductDialog, type PickedProduct } from '@/components/app/purchase-products';
 import { PurchasePanel, type PurchasePanelProps } from '@/components/app/purchase-panel';
+import { SelectorField } from '@/components/app/selects/record-select';
+import { SupplierSelect } from '@/components/app/selects/supplier-select';
 import { formatBRL, moneyInputValue, parseMoneyInput, parsePercentInput, parseRateInput } from '@/lib/format';
-import { Alert, Card, Row, SectionTitle } from '@/components/ui/layout';
+import { Alert, Card, Row } from '@/components/ui/layout';
 import { Button } from '@/components/ui/button';
 import { DateField } from '@/components/ui/date-field';
 import { MoneyField, SelectField, SuggestField, TextAreaField, TextField } from '@/components/ui/form';
@@ -21,7 +23,6 @@ import { MoneyField, SelectField, SuggestField, TextAreaField, TextField } from 
 /** Nomes usados nos pedidos anteriores. */
 export interface PurchaseSuggestions {
   methods: string[];
-  payers: string[];
 }
 
 interface LineDraft {
@@ -43,7 +44,6 @@ interface LineDraft {
   freight: string;
   tax: string;
   price: string;
-  payers: Array<{ key: number; name: string; percent: string }>;
 }
 
 const percentText = (v: number) => String(v).replace('.', ',');
@@ -56,7 +56,6 @@ function toDraft(key: number, line?: PurchaseLine): LineDraft {
     serviceMode: percent === null && line?.serviceValue ? 'fixed' : 'percent',
     service: percent !== null ? percentText(percent) : moneyInputValue(line?.serviceValue || null),
     freight: moneyInputValue(line?.freightValue || null), tax: moneyInputValue(line?.importTax || null), price: moneyInputValue(line?.targetSalePrice),
-    payers: (line?.payers ?? []).map((p, i) => ({ key: i, name: p.name, percent: percentText(p.percent) })),
   };
 }
 
@@ -71,7 +70,6 @@ function toLine(d: LineDraft, currency: string): PurchaseLine {
     declaredValue: amount(d.declared, null), unitValue, servicePercent,
     serviceValue: servicePercent !== null ? serviceFromPercent(unitValue, servicePercent, currency) : d.serviceMode === 'fixed' ? amount(d.service, 0) : 0,
     freightValue: amount(d.freight, 0), importTax: amount(d.tax, 0), targetSalePrice: amount(d.price, null),
-    payers: d.payers.map((p) => ({ name: p.name.trim(), percent: parsePercentInput(p.percent) ?? 0 })),
   };
 }
 
@@ -79,8 +77,11 @@ function toLine(d: LineDraft, currency: string): PurchaseLine {
 const calculable = (l: PurchaseLine, rate: number | null): rate is number =>
   !!rate && l.unitValue > 0 && [l.unitValue, l.serviceValue, l.freightValue, l.importTax, l.targetSalePrice ?? 0, l.quantity].every(Number.isFinite);
 
+const GENERAL = 0;
+const GOODS = 1;
+
 /** `panel`: status do pedido que já existe, mostrado acima dos dados. */
-export function PurchaseForm({ panel, number, initial, types, suppliers, suggestions, today }: { panel?: PurchasePanelProps; number?: number; initial?: PurchaseInput; types: ItemType[]; suppliers: Supplier[]; suggestions: PurchaseSuggestions; today: string }) {
+export function PurchaseForm({ panel, number, initial, types, suggestions, today }: { panel?: PurchasePanelProps; number?: number; initial?: PurchaseInput; types: ItemType[]; suggestions: PurchaseSuggestions; today: string }) {
   const dialog = useDialog();
   const id = panel?.id;
   const [orderedOn, setOrderedOn] = useState(initial?.orderedOn ?? today);
@@ -88,7 +89,7 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
   const [rateText, setRateText] = useState(initial ? percentText(initial.exchangeRate) : '');
   const [country, setCountry] = useState(initial?.originCountry ?? '');
   const [currencyCode, setCurrencyCode] = useState(initial?.currency ?? '');
-  const [supplierId, setSupplierId] = useState(initial?.supplierId ?? '');
+  const [supplier, setSupplier] = useState<SupplierOption | null>(() => (initial?.supplierId ? { id: initial.supplierId, name: initial.origin ?? 'Fornecedor', document: null } : null));
   // Pedido antigo com o nome digitado: fica como está até escolherem um cadastrado
   const typedSupplier = initial && !initial.supplierId ? initial.origin : null;
   const [method, setMethod] = useState(initial?.shippingMethod ?? '');
@@ -99,8 +100,10 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const draft = JSON.stringify([orderedOn, expectedOn, rateText, country, currencyCode, supplierId, method, notes, lines]);
+  const draft = JSON.stringify([orderedOn, expectedOn, rateText, country, currencyCode, supplier?.id, method, notes, lines]);
   const [saved] = useState(draft);
+  const [tab, setTab] = useState(GENERAL);
+  const generalForm = useRef<HTMLFormElement>(null);
 
   const currency = findCurrency(currencyCode);
   const symbol = currency?.symbol ?? '';
@@ -123,7 +126,7 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
   const update = (key: number, patch: Partial<LineDraft>) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const nextKey = () => Math.max(-1, ...lines.map((l) => l.key)) + 1;
   const add = (product: PickedProduct) => {
-    // Mercadorias do mesmo pedido costumam repetir taxas, frete e quem pagou
+    // Mercadorias do mesmo pedido costumam repetir taxas e frete
     const key = nextKey();
     setLines([
       ...lines,
@@ -139,12 +142,13 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
 
   const submit = async () => {
     const input: PurchaseInput = {
-      orderedOn, expectedOn: expectedOn || null, originCountry: country.trim(), currency: currencyCode, supplierId: supplierId || null, origin: typedSupplier, shippingMethod: method.trim() || null,
+      orderedOn, expectedOn: expectedOn || null, originCountry: country.trim(), currency: currencyCode, supplierId: supplier?.id ?? null, origin: typedSupplier, shippingMethod: method.trim() || null,
       exchangeRate: rate ?? 0, notes: notes.trim() || null, items: parsed,
     };
     const invalid = purchaseError(input);
     setError(invalid);
     if (invalid) {
+      setTab(/mercadoria/i.test(invalid) ? GOODS : GENERAL);
       const match = /^Mercadoria (\d+):/.exec(invalid);
       if (match) setOpen(lines[Number(match[1]) - 1].key);
       return;
@@ -165,16 +169,31 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
     }
   };
 
-  return (
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    // Data digitada pela metade não pode ser salva como vazia
+    const date = generalForm.current?.querySelector<HTMLInputElement>('[data-date]:invalid');
+    if (!date) return void submit();
+    setTab(GENERAL);
+    requestAnimationFrame(() => date.reportValidity());
+  };
+
+  const summary = (
     <>
-    {panel ? <div className="mb-6"><PurchasePanel {...panel} unsaved={draft !== saved} /></div> : null}
-    <form id="purchase-form" noValidate className="space-y-4" onSubmit={(e) => {
-      e.preventDefault();
-      // Data digitada pela metade não pode ser salva como vazia
-      const date = e.currentTarget.querySelector<HTMLInputElement>('[data-date]:invalid');
-      if (date) date.reportValidity();
-      else void submit();
-    }}>
+      {totals && totals.units > 0 ? (
+        <Card>
+          <Row label={totals.units === 1 ? '1 unidade' : `${totals.units} unidades`} value={formatBRL(totals.cost)} strong />
+          {totals.sale > 0 ? <Row label="Lucro previsto" value={formatBRL(totals.profit)} tone={totals.profit < 0 ? 'rose' : 'emerald'} /> : null}
+        </Card>
+      ) : null}
+      {error ? <Alert>{error}</Alert> : null}
+    </>
+  );
+
+  const general = (
+    <>
+    {panel ? <div className="mb-6"><PurchasePanel {...panel} /></div> : null}
+    <form id="purchase-form" ref={generalForm} noValidate className="space-y-4" onSubmit={save}>
       <div className="grid grid-cols-2 gap-4">
         <DateField label="Data do pedido" required value={orderedOn} onChange={setOrderedOn} />
         <DateField label="Previsão de entrega" min={orderedOn} value={expectedOn} onChange={setExpectedOn} />
@@ -185,21 +204,27 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
           onChange={changeCurrency}
           options={[...(currencyCode ? [] : [{ value: '', label: 'Escolha' }]), ...CURRENCIES.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` }))]}
         />
-        <SelectField
+        <SelectorField
           label="Fornecedor"
-          value={supplierId}
-          onChange={setSupplierId}
-          options={[
-            { value: '', label: typedSupplier ? `${typedSupplier} (não cadastrado)` : 'Nenhum' },
-            ...suppliers.filter((s) => s.is_active || s.id === supplierId).map((s) => ({ value: s.id, label: supplierName(s) })),
-          ]}
-          hint="Cadastre outros em Configurações"
-        />
+          placeholder={typedSupplier ? `${typedSupplier} (não cadastrado)` : 'Selecionar fornecedor'}
+          value={supplier?.name}
+          onClear={() => setSupplier(null)}
+        >
+          {(close) => <SupplierSelect selected={supplier} onSelect={setSupplier} onClose={close} />}
+        </SelectorField>
         <SuggestField label="Método de envio" value={method} onChange={setMethod} suggestions={suggestions.methods} placeholder="Avião, navio, Correios…" maxLength={80} />
       </div>
       {currency && !national ? <TextField label="Cotação do dia" required inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value.replace(/[^\d.,]/g, ''))} autoComplete="off" placeholder={currency.weak ? '0,035' : '5,50'} hint={`Quanto vale 1 ${currency.name} em reais`} /> : null}
 
-      <SectionTitle>Mercadorias do pedido</SectionTitle>
+      <TextAreaField label="Observações" value={notes} onChange={(e) => setNotes(e.target.value)} hint="Código de rastreio, vendedor…" maxLength={1000} />
+
+      {summary}
+    </form>
+    </>
+  );
+
+  const goods = (
+    <form id="purchase-goods-form" noValidate className="space-y-4" onSubmit={save}>
       <div className="space-y-3">
         {lines.map((line, index) => {
           const value = parsed[index];
@@ -263,7 +288,6 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
                     {national ? null : <MoneyField symbol={symbol} label="Valor declarado" value={line.declared} onChange={(v) => update(line.key, { declared: v })} hint="Informado pelo enviador; não entra no custo" />}
                   </div>
 
-                  <PayersField line={line} names={suggestions.payers} onChange={(payers) => update(line.key, { payers })} />
 
                   {cost ? (
                     <div className="border-t border-white/10 pt-2">
@@ -275,7 +299,7 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
                       <Row label={value.quantity > 1 ? 'Custo por unidade' : 'Custo total'} value={formatBRL(cost.total)} strong />
                       {cost.profit !== null ? <Row label="Lucro previsto" value={formatBRL(cost.profit)} tone={cost.profit < 0 ? 'rose' : 'emerald'} /> : null}
                     </div>
-                  ) : <p className="text-sm text-slate-400">Informe a moeda, a cotação e o valor da mercadoria para ver o custo em reais.</p>}
+                  ) : <p className="text-sm text-slate-400">Informe a moeda e a cotação na aba Geral e o valor da mercadoria para ver o custo em reais.</p>}
 
                   <Button variant="ghost" className="w-full" onClick={() => { setLines(lines.filter((l) => l.key !== line.key)); setOpen(null); }}>
                     <Trash2 className="h-5 w-5" aria-hidden /> Tirar do pedido
@@ -292,53 +316,22 @@ export function PurchaseForm({ panel, number, initial, types, suppliers, suggest
         <Button variant="secondary" onClick={() => setDialogOpen('select')}><PackageSearch className="h-5 w-5" aria-hidden /> Selecionar do estoque</Button>
       </div>
 
-      <TextAreaField label="Observações" value={notes} onChange={(e) => setNotes(e.target.value)} hint="Código de rastreio, vendedor…" maxLength={1000} />
-
-      {totals && totals.units > 0 ? (
-        <Card>
-          <Row label={totals.units === 1 ? '1 unidade' : `${totals.units} unidades`} value={formatBRL(totals.cost)} strong />
-          {totals.sale > 0 ? <Row label="Lucro previsto" value={formatBRL(totals.profit)} tone={totals.profit < 0 ? 'rose' : 'emerald'} /> : null}
-          {totals.payers.map((p) => <Row key={p.name} label={`${p.name} pagou`} value={formatBRL(p.amount)} />)}
-        </Card>
-      ) : null}
-
-      {error ? <Alert>{error}</Alert> : null}
-      <DialogFooter><Button form="purchase-form" type="submit" loading={saving}>{saving ? 'Salvando…' : id ? `Salvar pedido ${number}` : 'Salvar pedido'}</Button></DialogFooter>
+      {summary}
     </form>
+  );
+
+  return (
+    <>
+      <PurchaseTabs id={id} general={general} goods={goods} dirty={draft !== saved} active={tab} onChange={setTab} />
+      {(tab === GENERAL || tab === GOODS) && <DialogFooter><Button form={tab === GOODS ? 'purchase-goods-form' : 'purchase-form'} type="submit" loading={saving}>{saving ? 'Salvando…' : id ? `Salvar pedido ${number}` : 'Salvar pedido'}</Button></DialogFooter>}
     {dialogOpen === 'new' ? (
       <NewProductDialog
         types={types}
         onClose={() => setDialogOpen(null)}
-        onCreated={(product) => {
-          add(product);
-          toast.success('Mercadoria cadastrada. Falta salvar o pedido.');
-        }}
+        onCreated={add}
       />
     ) : null}
     {dialogOpen === 'select' ? <SelectProductDialog purchaseId={id} types={types} taken={lines.flatMap((l) => l.itemId ?? [])} onClose={() => setDialogOpen(null)} onSelect={add} /> : null}
     </>
-  );
-}
-
-function PayersField({ line, names, onChange }: { line: LineDraft; names: string[]; onChange: (payers: LineDraft['payers']) => void }) {
-  const sum = line.payers.reduce((acc, p) => acc + (parsePercentInput(p.percent) ?? 0), 0);
-  const add = () => onChange([...line.payers, { key: Math.max(-1, ...line.payers.map((p) => p.key)) + 1, name: '', percent: percentText(Math.max(0, Math.round((100 - sum) * 100) / 100)) }]);
-  const set = (key: number, patch: Partial<LineDraft['payers'][number]>) => onChange(line.payers.map((p) => (p.key === key ? { ...p, ...patch } : p)));
-  return (
-    <fieldset className="space-y-3 rounded-2xl border border-white/10 bg-white/3 p-4">
-      <legend className="sr-only">Quem pagou a compra</legend>
-      <p aria-hidden className="text-base font-semibold text-white">Quem pagou a compra</p>
-      {line.payers.map((p, i) => (
-        <div key={p.key} className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2">
-          <SuggestField label={`Pessoa ${i + 1}`} value={p.name} onChange={(name) => set(p.key, { name })} suggestions={names} maxLength={80} />
-          <TextField label="%" inputMode="decimal" value={p.percent} onChange={(e) => set(p.key, { percent: e.target.value.replace(/[^\d.,]/g, '') })} autoComplete="off" />
-          <button type="button" aria-label={`Remover pessoa ${i + 1}`} onClick={() => onChange(line.payers.filter((x) => x.key !== p.key))} className="inline-flex h-12 w-11 items-center justify-center rounded-full text-slate-400 hover:bg-white/5 hover:text-rose-300">
-            <Trash2 className="h-5 w-5" aria-hidden />
-          </button>
-        </div>
-      ))}
-      {line.payers.length > 0 && Math.round(sum * 100) !== 10_000 ? <p role="status" className="text-sm text-amber-200">A soma está em {percentText(Math.round(sum * 100) / 100)}%. Precisa dar 100%.</p> : null}
-      <Button variant="secondary" size="sm" className="w-full" onClick={add}><Plus className="h-4 w-4" aria-hidden /> Adicionar pessoa</Button>
-    </fieldset>
   );
 }

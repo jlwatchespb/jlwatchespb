@@ -6,7 +6,7 @@ export function legacySheet(path: string) {
   return async function Page({ params, searchParams }: Props) {
     const [{ id }, query] = await Promise.all([params, searchParams]);
     const section = path.startsWith('configuracoes/') ? path.replace('/[id]', '') : path.split('/')[0];
-    const base = ['receber', 'vendas', 'trocas'].includes(section) ? '/app' : '/app/' + section;
+    const base = ['receber', 'trocas'].includes(section) ? '/app' : '/app/' + section;
     const inner = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
       if (typeof value === 'string') inner.set(key, value);

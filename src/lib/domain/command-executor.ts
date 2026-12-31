@@ -274,8 +274,8 @@ export async function executeDealCommand(command: DealCommand, deps: ExecutionDe
       category: 'mercadoria',
     })),
     cash_movements: [
-      ...cmd.cashIn.map((c) => ({ direction: 'IN', amount: c.amount, payment_method: c.method || 'other', description: c.notes || 'Entrada da negociação' })),
-      ...cmd.cashOut.map((c) => ({ direction: 'OUT', amount: c.amount, payment_method: c.method || 'other', description: c.notes || 'Saída da negociação' })),
+      ...cmd.cashIn.map((c) => ({ direction: 'IN', amount: c.amount, account_id: c.accountId, method_id: c.methodId, payment_method: c.method || 'other', description: c.notes || 'Entrada da negociação' })),
+      ...cmd.cashOut.map((c) => ({ direction: 'OUT', amount: c.amount, account_id: c.accountId, method_id: c.methodId, payment_method: c.method || 'other', description: c.notes || 'Saída da negociação' })),
     ],
     receivables: cmd.receivables.map((rec) => ({ total_amount: rec.totalAmount, installments: scheduleFor(rec.totalAmount, rec.installments) })),
     payables: cmd.payables.map((pay) => ({

@@ -69,6 +69,24 @@ export async function listSuppliers(supabase: SupabaseClient): Promise<Supplier[
   return ((data ?? []) as unknown as Supplier[]).sort((a, b) => supplierName(a).localeCompare(supplierName(b), 'pt-BR'));
 }
 
+export interface SupplierOption {
+  id: string;
+  name: string;
+  document: string | null;
+  legalName?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  /** Cidade e estado. */
+  city?: string | null;
+}
+
+/** Só os ativos podem ser vinculados. */
+export async function listSupplierOptions(supabase: SupabaseClient): Promise<SupplierOption[]> {
+  return (await listSuppliers(supabase))
+    .filter((s) => s.is_active)
+    .map((s) => ({ id: s.id, name: supplierName(s), document: s.document, legalName: s.legal_name, phone: s.phone, email: s.email, city: [s.city, s.state].filter(Boolean).join(' - ') }));
+}
+
 export async function saveSupplier(supabase: SupabaseClient, input: SupplierInput, id?: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const valid = validateSupplier(input);
   if (!valid.ok) return valid;

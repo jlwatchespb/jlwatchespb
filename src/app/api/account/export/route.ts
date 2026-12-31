@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 const STORE_TABLES = [
   'customers', 'items', 'item_costs', 'deals', 'cash_movements',
   'loan_contracts', 'receivables', 'payables', 'installments',
+  'finance_entries', 'finance_row_details', 'finance_options', 'finance_documents', 'finance_card_brands', 'finance_adjustments', 'purchase_payer_archive',
   'payments', 'adjustments', 'settlements', 'renegotiations',
   'loan_contract_documents', 'purchases', 'purchase_items', 'item_types',
 ] as const;

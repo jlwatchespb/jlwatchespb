@@ -34,6 +34,8 @@ export async function registerPaymentAction(input: {
   installmentId: string;
   amount: number;
   paymentMethod: PaymentMethod;
+  accountId?: string;
+  methodId?: string;
   notes?: string;
 }): Promise<{ success: boolean; error?: string }> {
   try {
@@ -53,7 +55,7 @@ export async function registerPaymentAction(input: {
       payableId: inst.payable_id ?? undefined,
       installmentId: inst.id,
       amount: input.amount,
-      paymentMethod: input.paymentMethod,
+      paymentMethod: input.paymentMethod, accountId: input.accountId, methodId: input.methodId,
       reason: input.notes,
       source: 'manual',
     });
@@ -155,6 +157,8 @@ export interface ReceivePaymentInput {
   installmentId?: string;
   amount: number;
   paymentMethod: PaymentMethod;
+  accountId?: string;
+  methodId?: string;
 }
 
 export type ReceivePaymentResult =
@@ -175,7 +179,7 @@ export async function receivePaymentAction(input: ReceivePaymentInput): Promise<
     receivableId: input.receivableId,
     installmentId: input.installmentId,
     amount: input.amount,
-    paymentMethod: input.paymentMethod,
+    paymentMethod: input.paymentMethod, accountId: input.accountId, methodId: input.methodId,
     reason: 'Recebimento manual',
     source: 'manual',
   });

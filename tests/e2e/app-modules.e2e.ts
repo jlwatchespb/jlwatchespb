@@ -1,15 +1,22 @@
 import assert from 'assert';
-import { adminClient, anonClient, createTestUser, run, sql, test, TestUser } from './helpers';
+import { adminClient, anonClient, seedLegacyLoan, createTestUser, run, sql, test, TestUser } from './helpers';
 import { createCustomer, mergeProvisionalCustomer, updateCustomer } from '../../src/lib/domain/customers';
 import { createItem, mergeProvisionalItem, resolveItemCost, updateItem } from '../../src/lib/domain/items';
 import { changeItemPhotos } from '../../src/lib/domain/item-photos';
 import { buildManualSaleCommand, buildManualTradeCommand } from '../../src/lib/domain/manual-deal-commands';
 import { executeDealCommand } from '../../src/lib/domain/command-executor';
-import { createLoanContract } from '../../src/lib/domain/loans';
+import { type CreateLoanInput, buildLoanPayload, planLoan } from '../../src/lib/domain/loans';
 import { todayISO } from '../../src/lib/domain/loan-plan';
 import { applySettlement, renegotiateInstallments, reverseSettlement } from '../../src/lib/domain/financial-operations';
 import { getItemDetail, getCustomerDetail, getDashboard, getLoanDetail, listCustomers, listDeals, listOpenDebts, listStock } from '../../src/lib/domain/app-data';
 import { addDaysISO } from '../../src/lib/format';
+
+async function historicalLoan(input: CreateLoanInput) {
+  const plan = planLoan(input);
+  assert.ok(plan.ok);
+  const row = await seedLegacyLoan(user, buildLoanPayload(input,plan));
+  return { success:true, loanContractId:row.loan_contract_id, receivableId:row.receivable_id, alreadyExecuted:row.already_executed, error:undefined };
+}
 
 let user: TestUser;
 const ids: Record<string, string> = {};
@@ -131,7 +138,7 @@ test('troca manual: entreguei Bros (17 mil), recebi XRE (22 mil), paguei 5 mil n
   assert.deepStrictEqual(cash.map((c) => [c.direction, num(c.amount)]), [['OUT', 5000]]);
 });
 
-test('fluxo 4: novo empréstimo → Carlos → 2000 → 500 de juros → 5×500 (contrato + dívida + parcelas + caixa + auditoria)', async () => {
+test('histórico migrado → Carlos → 2000 → 500 de juros → 5×500 (contrato + dívida + parcelas + caixa + auditoria)', async () => {
   const input = {
     customerId: ids.carlos,
     principal: 2000,
@@ -143,7 +150,7 @@ test('fluxo 4: novo empréstimo → Carlos → 2000 → 500 de juros → 5×500 
     source: 'manual' as const,
     idempotencyKey: `emprestimo-${user.id}`,
   };
-  const res = await createLoanContract(user.client, input);
+  const res = await historicalLoan(input);
   assert.ok(res.success && res.loanContractId, res.error);
   ids.loan = res.loanContractId!;
   ids.loanRec = res.receivableId!;
@@ -170,15 +177,15 @@ test('fluxo 4: novo empréstimo → Carlos → 2000 → 500 de juros → 5×500 
   const audit = await sql('SELECT 1 FROM audit_log WHERE entity_id = $1 AND action_type = $2', [ids.loan, 'CREATE_LOAN_CONTRACT']);
   assert.strictEqual(audit.length, 1);
 
-  const again = await createLoanContract(user.client, input);
+  const again = await historicalLoan(input);
   assert.ok(again.success && again.alreadyExecuted && again.loanContractId === ids.loan, 'reenvio não duplica o empréstimo');
 
   const dash = await getDashboard(user.client);
   assert.strictEqual(dash?.naRua, 2200 + 2500, '"A receber" inclui o empréstimo');
 });
 
-test('empréstimo com % ao mês (juros simples) e banco recusando payload adulterado', async () => {
-  const monthly = await createLoanContract(user.client, {
+test('histórico com juros simples e API bloqueada para novos contratos', async () => {
+  const monthly = await historicalLoan({
     customerId: ids.paulo, principal: 1000, interestType: 'percent_monthly', interestRate: 10, installmentsCount: 3, firstDueDate: firstDue, source: 'manual',
   });
   assert.ok(monthly.success, monthly.error);
@@ -194,11 +201,11 @@ test('empréstimo com % ao mês (juros simples) e banco recusando payload adulte
     installments: [{ installment_number: 1, original_value: 600, due_date: firstDue }, { installment_number: 2, original_value: 600, due_date: addDaysISO(firstDue, 30) }],
   };
   const tampered = await user.client.rpc('create_loan_contract', { p_payload: { ...base, interest_amount: 50, total_amount: 1050 } });
-  assert.strictEqual(tampered.error?.hint, 'INTEREST_MISMATCH', tampered.error?.message);
+  assert.strictEqual(tampered.error?.code, '42501', tampered.error?.message);
   const badSchedule = await user.client.rpc('create_loan_contract', {
     p_payload: { ...base, installments: [{ installment_number: 1, original_value: 600, due_date: firstDue }, { installment_number: 2, original_value: 500, due_date: firstDue }] },
   });
-  assert.strictEqual(badSchedule.error?.hint, 'SCHEDULE_MISMATCH', badSchedule.error?.message);
+  assert.strictEqual(badSchedule.error?.code, '42501', badSchedule.error?.message);
   const n = await one<{ n: number }>('SELECT count(*)::int AS n FROM loan_contracts WHERE user_id = $1', [user.id]);
   assert.strictEqual(n.n, 2, 'nada gravado quando o banco recusa');
 });
@@ -358,7 +365,7 @@ test('venda avulsa e preenchimento posterior do custo', async () => {
 test('empréstimo de cliente avulso mantém saldo e parcelas', async () => {
   const customer = await createCustomer(user.client, user.id, { name: 'Jonas' }, { provisional: true });
   assert.ok(customer.ok);
-  const loan = await createLoanContract(user.client, { customerId: customer.customer.id, principal: 1000, interestType: 'fixed_amount', interestAmount: 200, installmentsCount: 2, firstDueDate: firstDue, source: 'manual' });
+  const loan = await historicalLoan({ customerId: customer.customer.id, principal: 1000, interestType: 'fixed_amount', interestAmount: 200, installmentsCount: 2, firstDueDate: firstDue, source: 'manual' });
   assert.ok(loan.success);
   const j = await one<{ id: string; is_provisional: boolean; total: string }>(
     `SELECT c.id, c.is_provisional, l.total_amount AS total FROM loan_contracts l JOIN customers c ON c.id = l.customer_id

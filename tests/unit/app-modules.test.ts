@@ -1,4 +1,9 @@
 import assert from 'assert';
+import { summarizeActivity } from '../../src/lib/domain/transaction-activity';
+import { brandsFor, composition, emptyFee, feeOf, lineAmount } from '../../src/lib/domain/finance-adjustments';
+import { documentDraft, documentPayload, sameDocument } from '../../src/lib/domain/finance-document';
+import { addPart, checkPlan, monthlyFrom, planPayload, planTotal, scaleTo, splitEvenly } from '../../src/lib/finance/installment-plan';
+import { partyColumns, partyOf, partyProblem, sameParty, unlinked } from '../../src/lib/domain/finance-party';
 import { calculateLoanTerms, loanTermsFromInstallments, uniformInstallment } from '../../src/lib/finance/loans';
 import { planLoan, todayISO } from '../../src/lib/domain/loan-plan';
 import { buildLoanPayload } from '../../src/lib/domain/loans';
@@ -287,6 +292,150 @@ test('formulário: venda e troca de mercadoria fora do estoque (custo opcional) 
   assert.strictEqual(buildManualSaleCommand({ customerId: 'c', totalValue: 150, cashInflow: 150 }).ok, false, 'precisa de item do estoque ou descrito');
   const trade = buildManualTradeCommand({ customerId: 'c', itemOutNew: { name: 'Bros' }, itemIn: { name: 'XRE', evaluatedValue: 22000 }, tradeBalance: 5000, direction: 'paid', immediateCash: 5000 });
   assert.ok(trade.ok && trade.command.itemsOut[0].newItem === true && validateDealBalance(trade.command).isBalanced);
+});
+
+test('financeiro: baixas parciais e estornos mantêm a parcela única e o saldo do pedido', () => {
+  const row = { id: 'caixa', entry_id: 'atual', settlement_id: 'baixa', realized: true, origin: 'Compra' };
+  const event = { user_id: 'ana', created_at: '2026-12-01T12:00:00Z' };
+  const installment = {
+    id: 'parcela', installment_number: 1, total_installments: 1, original_value: 120,
+    paid_value: 20, adjusted_value: 0, added_value: 0, balance: 100, due_date: '2027-01-10', status: 'partially_paid',
+    payments: [
+      { id: 'um', settlement_id: 'baixa', payment_date: '2026-12-03', reversal_of: null },
+      { id: 'dois', settlement_id: 'outra', payment_date: '2026-12-05', reversal_of: null },
+      { id: 'tres', settlement_id: 'estorno', payment_date: '2026-12-06', reversal_of: 'dois' },
+    ],
+    adjustments: [], finance_adjustments: [], finance_row_details: [{ description: 'Sinal corrigido' }],
+  };
+  const open = { ...installment, id: 'aberta', paid_value: 0, balance: 120, status: 'pending', due_date: '2027-02-10', payments: [], finance_row_details: [] };
+  const title = {
+    ...event, id: 'titulo', deal_id: null, finance_entry_id: 'atual', total_amount: 120, paid_amount: 20, balance: 100,
+    finance_entries: { description: 'Pagamento', canceled_at: null }, installments: [installment],
+    settlements: [
+      { ...event, id: 'baixa', created_at: '2026-12-03T12:00:00Z', kind: 'payment', amount: 20, replaced: false, reversal_of: null },
+      { ...event, id: 'outra', created_at: '2026-12-05T12:00:00Z', kind: 'payment', amount: 10, replaced: false, reversal_of: null },
+      { ...event, id: 'estorno', created_at: '2026-12-06T12:00:00Z', kind: 'payment', amount: 10, replaced: false, reversal_of: 'outra' },
+    ],
+  };
+  const order = { cost: 400, paid: 20, pending: 100, remaining: 380 };
+  const canceled = { ...title, id: 'cancelado', finance_entry_id: 'anterior', finance_entries: { description: 'Cancelado', canceled_at: '2026-12-02' } };
+  const change = { ...event, created_at: '2026-12-02T12:00:00Z', action_type: 'FINANCE_REPLACE', fields: ['Contraparte', 'Valor'], before_amount: '100.00', after_amount: '120', reason: null };
+  const { schedule, history, settlement, title: own } = summarizeActivity(row, [canceled, title], [change], order);
+  assert.equal(schedule?.installments.length, 1);
+  assert.equal(schedule?.installments[0].current, true);
+  assert.equal(schedule?.installments[0].description, 'Sinal corrigido');
+  assert.equal(schedule?.installments[0].adjustable, false);
+  assert.equal(schedule?.installments[0].lastPayment, '2026-12-03');
+  assert.equal(schedule?.installments[0].balance, 100);
+  assert.equal(schedule?.remaining, 380);
+  assert.equal(schedule?.pending, 100);
+  assert.deepEqual(history.map(e => e.label), ['Estorno de baixa', 'Baixa registrada', 'Baixa registrada', 'Lançamento substituído', 'Lançamento registrado']);
+  assert.match(history[3].detail ?? '', /^De R\$\s100 para R\$\s120 · Contraparte, Valor$/);
+  assert.deepEqual([history[3].amounts, history[3].party], [[100, 120], true]);
+  assert.deepEqual(settlement, { created_at: '2026-12-03T12:00:00Z', user_id: 'ana', due: '2027-01-10' });
+  assert.deepEqual(own, { description: 'Pagamento', total: 120, paid: 20, balance: 100 });
+  // Só a parcela intacta do próprio lançamento pode ter valor e vencimento ajustados.
+  const other = { ...title, id: 'outro', finance_entry_id: 'outro', installments: [{ ...open, id: 'de-outro' }] };
+  const parts = summarizeActivity(row, [{ ...title, installments: [installment, open] }, other], [], order).schedule!.installments;
+  assert.deepEqual(parts.filter(p => p.adjustable).map(p => p.id), ['aberta']);
+  assert.deepEqual(parts.filter(p => p.own).map(p => p.id), ['parcela', 'aberta']);
+  const pending = summarizeActivity({ ...row, id: 'parcela', settlement_id: null, realized: false }, [title], []);
+  assert.equal(pending.schedule?.remaining, 100);
+  assert.equal(pending.schedule?.installments[0].current, true);
+  assert.deepEqual(pending.adjustments, []);
+
+  // Parcela com ajuste ativo fica fora do reparcelamento; o abatimento do ajuste não aparece duas vezes no histórico.
+  const line = {
+    ...event, id: 'l1', created_at: '2026-12-07T12:00:00Z', removed_at: null, removed_by: null, settlement_id: 'desc',
+    kind: 'discount' as const, mode: 'percent' as const, informed: 10, amount: 12, brand_id: null, card_installments: null,
+  };
+  const discount = { ...event, id: 'desc', created_at: '2026-12-07T12:00:00Z', kind: 'adjustment', amount: 12, replaced: false, reversal_of: null };
+  const touched = { ...open, id: 'tocada', adjusted_value: 12, balance: 108, finance_adjustments: [line, { ...line, id: 'l2', settlement_id: null, removed_at: '2026-12-08T12:00:00Z', removed_by: 'bia' }] };
+  const withLine = summarizeActivity({ ...row, id: 'tocada', settlement_id: null, realized: false },
+    [{ ...title, installments: [installment, open, touched], settlements: [discount, { ...discount, id: 'velha', kind: 'payment', replaced: true }] }], []);
+  assert.deepEqual(withLine.schedule?.installments.filter(p => p.open).map(p => p.id), ['parcela', 'aberta']);
+  assert.deepEqual(withLine.adjustments.map(l => [l.id, l.removable]), [['l1', true]]);
+  assert.deepEqual(withLine.history.map(e => [e.label, e.user_id]), [['Desconto removido', 'bia'], ['Desconto lançado', 'ana'], ['Desconto lançado', 'ana'], ['Lançamento registrado', 'ana']]);
+  // Na baixa, os descontos dela podem ser removidos; os da parcela, não.
+  const paid = summarizeActivity(row, [title], [], order, [{ ...line, movement_id: 'caixa' }, { ...line, id: 'l3', movement_id: 'outro' }]);
+  assert.deepEqual(paid.adjustments.map(l => [l.id, l.removable]), [['l1', true]]);
+});
+
+test('parcelas digitadas: divide centavos, mantém a proporção, repete o vencimento e confere a soma', () => {
+  const start = { key: 0, due: '2027-01-31', amount: '' };
+  const three = splitEvenly(addPart(addPart([start])), 100);
+  assert.deepEqual(planPayload(three), [{ amount: 33.34, due: '2027-01-31' }, { amount: 33.33, due: '2027-02-28' }, { amount: 33.33, due: '2027-03-31' }]);
+  assert.equal(checkPlan(three, 100).problem, null);
+  assert.match(checkPlan(three, 120).problem ?? '', /^Faltam R\$\s20 /);
+  assert.match(checkPlan(three, 90).problem ?? '', /R\$\s10 a mais/);
+  assert.match(checkPlan([{ ...start, due: '' }], 100).problem ?? '', /vencimento/);
+  const uneven = scaleTo([{ ...start, amount: '100' }, { key: 1, due: '2027-02-10', amount: '50' }], 100);
+  assert.deepEqual(planPayload(uneven).map(p => p.amount), [66.67, 33.33]);
+  assert.equal(planTotal(uneven), 100);
+  const moved = monthlyFrom([start, { key: 1, due: '2027-02-10', amount: '' }, { key: 2, due: '', amount: '' }], 1);
+  assert.deepEqual(moved.map(p => p.due), ['2027-01-31', '2027-02-10', '2027-03-10']);
+  // Menos centavos do que parcelas não tem divisão possível
+  assert.ok(checkPlan(splitEvenly(three, 0.02), 0.02).problem);
+});
+
+test('taxa da maquineta: tabela da bandeira, correção à mão e desconto ao cliente', () => {
+  const visa = { id: 'v', name: 'Visa', account_id: 'a', method_id: 'm', fees: [2.5, null, 4.99], active: true };
+  assert.deepEqual(brandsFor([visa, { ...visa, id: 'x', active: false }], 'a', 'm').map(b => b.id), ['v']);
+  assert.equal(brandsFor([visa], 'a', 'outra').length, 0);
+  const card = feeOf({ ...emptyFee, brandId: 'v', card: '3' }, 1000, [visa]);
+  assert.deepEqual([card.discount, card.net], [49.9, 950.1]);
+  assert.deepEqual(card.line, { kind: 'fee', mode: 'percent', value: 4.99, brand_id: 'v', card_installments: 3 });
+  assert.match(feeOf({ ...emptyFee, brandId: 'v' }, 1000, [visa], 2).problem ?? '', /2x/);
+  const fixed = feeOf({ ...emptyFee, brandId: 'v', net: '940' }, 1000, [visa]);
+  assert.deepEqual(fixed.line, { kind: 'fee', mode: 'fixed', value: 60, brand_id: 'v', card_installments: 1 });
+  assert.deepEqual(feeOf({ ...emptyFee, on: true, net: '950', kind: 'discount' }, 1000, []).line, { kind: 'discount', mode: 'fixed', value: 50 });
+  assert.equal(feeOf({ ...emptyFee, on: true }, 1000, []).line, undefined);
+  assert.ok(feeOf({ ...emptyFee, on: true, net: '1200' }, 1000, []).problem);
+  assert.equal(feeOf(emptyFee, 1000, [visa]).line, undefined);
+  assert.equal(lineAmount('percent', 0.5, 201), 1.01, '1,005 arredonda para cima, como no banco');
+});
+
+test('composição do valor: da face ao líquido, na baixa e na parcela em aberto', () => {
+  const part = { original_value: 110, added_value: 10, adjusted_value: 5, paid_value: 0, balance: 105 };
+  assert.deepEqual(composition({ amount: 105, gross_amount: 105, realized: false }, [part]), { face: 100, added: 10, charged: 110, discounts: 5, paid: 0, open: 0, net: 105 });
+  const settled = { ...part, paid_value: 60, balance: 45 };
+  assert.deepEqual(composition({ amount: 60, gross_amount: 65, realized: true }, [settled]), { face: 100, added: 10, charged: 110, discounts: 5, paid: 0, open: 45, net: 60 });
+  const direct = composition({ amount: 950, gross_amount: 1000, realized: true }, []);
+  assert.deepEqual([direct.face, direct.discounts, direct.net], [1000, 50, 950]);
+});
+
+test('documento relacionado: só o preenchido é enviado e a comparação ignora a formatação', () => {
+  assert.equal(documentPayload(null), null);
+  const draft = { ...documentDraft(), type_id: 'nf', number: ' 12 ', amount: '1.500,00' };
+  assert.deepEqual(documentPayload(draft), { type_id: 'nf', number: '12', amount: 1500 });
+  assert.ok(sameDocument(documentDraft(documentPayload(draft)), draft));
+  assert.ok(!sameDocument(draft, null));
+});
+
+test('pagador ou recebedor: cadastro ou avulso com nome e CPF, nunca os dois', () => {
+  const none = { customer_id: null, supplier_id: null, linked_user_id: null, party_name: null, party_document: null };
+  assert.deepEqual(partyColumns(null), none);
+  assert.deepEqual(partyColumns({ kind: 'supplier', id: 's1', name: 'RukaEnvia' }), { ...none, supplier_id: 's1' });
+  const loose = { kind: 'loose' as const, name: ' João ', document: '52998224725' };
+  assert.deepEqual(partyColumns(loose), { ...none, party_name: 'João', party_document: '529.982.247-25' });
+  assert.deepEqual(partyOf({ ...partyColumns(loose), party: 'João' }), { kind: 'loose', name: 'João', document: '529.982.247-25' });
+  assert.deepEqual(partyOf({ ...none, customer_id: 'c1', party: 'Carlos' }), { kind: 'customer', id: 'c1', name: 'Carlos' });
+  assert.equal(partyOf({ ...none, party: 'Nome digitado no pedido' }), null);
+  assert.ok(sameParty(loose, { ...loose, name: 'João', document: '529.982.247-25' }));
+  assert.ok(!sameParty(loose, null));
+  const user = { kind: 'user' as const, id: 'u1', name: 'Bia' };
+  assert.deepEqual(partyColumns(user), { ...none, linked_user_id: 'u1' });
+  assert.equal(partyOf({ ...none, linked_user_id: 'u1', party: null })?.kind, 'user');
+  assert.equal(partyOf({ ...none, linked_user_id: 'u1', supplier_id: 's1', party: 'RukaEnvia' })?.kind, 'supplier', 'usuário que pagou a conta do fornecedor');
+  assert.ok(!sameParty(user, { ...user, id: 'u2' }));
+  assert.equal(partyProblem(loose), null);
+  assert.equal(partyProblem({ ...loose, document: '' }), null);
+  assert.match(partyProblem({ ...loose, name: ' ' }) ?? '', /nome/);
+  assert.match(partyProblem({ ...loose, document: '111.111.111-11' }) ?? '', /^CPF/);
+  assert.match(partyProblem({ ...loose, document: '11.222.333/0001-82' }) ?? '', /^CNPJ/);
+  // Desvincular não apaga quem pagou; um documento que não seria aceito fica de fora
+  assert.deepEqual(unlinked({ kind: 'customer', id: 'c1', name: 'Carlos', document: '52998224725' }), { kind: 'loose', name: 'Carlos', document: '529.982.247-25' });
+  assert.deepEqual(unlinked({ kind: 'supplier', id: 's1', name: 'RukaEnvia', document: 'JP-123' }), { kind: 'loose', name: 'RukaEnvia', document: '' });
 });
 
 (async () => {

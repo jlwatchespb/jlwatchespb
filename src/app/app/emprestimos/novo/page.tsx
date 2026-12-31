@@ -1,3 +1,5 @@
-import { legacySheet } from '@/app/app/_sheets/legacy';
+import { redirect } from 'next/navigation';
 
-export default legacySheet('emprestimos/novo');
+export default function LegacyNewLoan() {
+  redirect('/app/vendas/nova');
+}

@@ -1,7 +1,7 @@
 import { DialogHeader } from '@/components/ui/responsive-dialog';
 import { CustomerForm } from '@/components/app/customer-form';
 import { RecordTabs } from '@/components/ui/record-tabs';
-import { Banknote, HandCoins, Phone, ShoppingBag } from 'lucide-react';
+import { HandCoins, Phone, ShoppingBag } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
 import { getCustomerDetail, listCustomerOptions } from '@/lib/domain/app-data';
 import { ProvisionalCustomerPanel } from '@/components/app/provisional-panels';
@@ -18,10 +18,7 @@ export default async function CustomerPage({ params, confirm }: { confirm: boole
   const { customer } = detail;
   const candidates = customer.is_provisional ? await listCustomerOptions(supabase) : [];
   const summary = customer.is_provisional
-    ? await Promise.all([
-        supabase.from('deals').select('id', { count: 'exact', head: true }).eq('customer_id', id),
-        supabase.from('loan_contracts').select('id', { count: 'exact', head: true }).eq('customer_id', id),
-      ])
+    ? await supabase.from('deals').select('id', { count: 'exact', head: true }).eq('customer_id', id)
     : null;
 
   return (
@@ -54,7 +51,7 @@ export default async function CustomerPage({ params, confirm }: { confirm: boole
                   <ProvisionalCustomerPanel
                     customer={{ id: customer.id, name: customer.name }}
                     candidates={candidates}
-                    summary={{ deals: summary?.[0].count ?? 0, receivable: detail.owes, loans: summary?.[1].count ?? 0 }}
+                    summary={{ deals: summary?.count ?? 0, receivable: detail.owes }}
                   />
                 ) : null}
                 <CustomerForm initial={customer} photoUrl={detail.photoUrl} confirmProvisional={confirm && customer.is_provisional} />
@@ -79,9 +76,6 @@ export default async function CustomerPage({ params, confirm }: { confirm: boole
                   </ButtonLink>
                   <ButtonLink href={`/app/receber?cliente=${customer.id}`} variant={detail.owes > 0 ? 'primary' : 'secondary'}>
                     <HandCoins className="h-5 w-5" aria-hidden /> Receber
-                  </ButtonLink>
-                  <ButtonLink href={`/app/emprestimos/novo?cliente=${customer.id}`} variant="secondary">
-                    <Banknote className="h-5 w-5" aria-hidden /> Emprestar
                   </ButtonLink>
                 </div>
 

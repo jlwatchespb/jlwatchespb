@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { PDFDocument } from 'pdf-lib';
 import { renderLoanDocumentPdf, type LoanDocument } from '../../src/lib/loan-document';
-import { anonClient, createTestUser, run, seedCustomer, seedItem, test, TestUser } from './helpers';
+import { anonClient, createTestUser, run, seedLegacyLoan, seedCustomer, seedItem, test, TestUser } from './helpers';
 
 function dealPayload(customerId: string, itemIds: string[], total: number) {
   return {
@@ -325,10 +325,10 @@ test('empréstimo: anon não executa create_loan_contract', async () => {
   assert.strictEqual(error.code, '42501', `esperado 42501, recebido ${error.code}`);
 });
 
-test('empréstimo: A cria para cliente do B e B recebe; inativo não liquida, estorna nem emite documento', async () => {
-  const own = await userA.client.rpc('create_loan_contract', { p_payload: loanPayload(customerB) });
-  assert.ifError(own.error);
-  const { loan_contract_id: loanId, receivable_id: receivableId } = own.data as { loan_contract_id: string; receivable_id: string };
+test('empréstimo: criação bloqueada, B recebe lançamento antigo; inativo não liquida, estorna nem emite documento', async () => {
+  const deniedNew = await userA.client.rpc('create_loan_contract',{p_payload:loanPayload(customerB)});
+  assert.equal(deniedNew.error?.code,'42501');
+  const {loan_contract_id:loanId,receivable_id:receivableId} = await seedLegacyLoan(userA,loanPayload(customerB));
   const payment = { p_payload: { kind: 'payment', receivable_id: receivableId, amount: 100, payment_method: 'pix', source: 'manual' } };
   const denied = await inactive.client.rpc('apply_obligation_settlement', payment);
   assert.strictEqual(denied.error?.code, '42501', denied.error?.message);
@@ -358,9 +358,7 @@ test('empréstimo: ninguém altera ou apaga o contrato direto pela API (status s
 });
 
 test('documento do empréstimo preserva snapshot, versiona alterações e gera PDF A4', async () => {
-  const own = await userA.client.rpc('create_loan_contract', { p_payload: loanPayload(customerA) });
-  assert.ifError(own.error);
-  const loanId = (own.data as { loan_contract_id: string }).loan_contract_id;
+  const {loan_contract_id:loanId} = await seedLegacyLoan(userA,loanPayload(customerA));
   // Dados da loja são uma linha só: guarda o que havia e devolve no fim do arquivo
   const original = await userA.client.from('store_settings').select('document, address').single();
   assert.ifError(original.error);

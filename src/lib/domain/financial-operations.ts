@@ -15,6 +15,11 @@ export interface SettlementRequest {
   installmentId?: string;
   amount?: number;
   settleFull?: boolean;
+  accountId?: string;
+  methodId?: string;
+  linkedUserId?: string;
+  /** Sem data, vale hoje. */
+  paymentDate?: string;
   paymentMethod?: PaymentMethodType | 'debit_card' | 'credit_card';
   adjustmentType?: AdjustmentType | 'item_trade_in' | 'service_labor' | 'write_off';
   reason?: string;
@@ -59,6 +64,10 @@ export async function applySettlement(supabase: SupabaseClient, req: SettlementR
       installment_id: req.installmentId ?? null,
       amount: req.settleFull ? null : req.amount ?? null,
       settle_full: req.settleFull ?? false,
+      account_id: req.accountId,
+      method_id: req.methodId,
+      linked_user_id: req.linkedUserId,
+      payment_date: req.paymentDate,
       payment_method: req.paymentMethod ?? 'other',
       adjustment_type: req.adjustmentType ?? null,
       reason: req.reason ?? null,

@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
 import { Records, RecordLink, Cell } from '@/components/ui/records';
 import { ExpandableRow } from '@/components/ui/expandable-row';
+import { PurchaseActions, PurchaseStatusButton } from '@/components/app/purchase-panel';
+import { listPurchaseStatuses } from '@/lib/domain/purchase-statuses';
 import { Plus } from 'lucide-react';
 import { requireSession } from '@/lib/auth/session';
-import { lineCost, listPurchases, purchaseItemName, type Purchase, purchaseTotals } from '@/lib/domain/purchases';
+import { isPurchaseEditable, lineCost, listPurchases, purchaseItemName, type Purchase, purchaseTotals } from '@/lib/domain/purchases';
 import { todayISO } from '@/lib/domain/loan-plan';
 import { toCents, toReais } from '@/lib/finance/money';
 import { formatBRL, formatDate } from '@/lib/format';
@@ -12,7 +14,7 @@ import { ButtonLink } from '@/components/ui/button';
 
 export const metadata: Metadata = { title: 'Compras' };
 
-const COLUMNS = ['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Status'];
+const COLUMNS = ['Pedido', 'Data', 'Origem', 'Unidades', 'Custo total', 'Entrega', 'Status', 'Ações'];
 
 function PurchaseGoods({ purchase }: { purchase: Purchase }) {
   return (
@@ -48,7 +50,8 @@ function PurchaseGoods({ purchase }: { purchase: Purchase }) {
 
 export default async function PurchasesPage() {
   const { supabase } = await requireSession();
-  const purchases = (await listPurchases(supabase)).map((p) => ({ ...p, totals: purchaseTotals(p.items, p.exchangeRate) }));
+  const [orders, statuses] = await Promise.all([listPurchases(supabase), listPurchaseStatuses(supabase)]);
+  const purchases = orders.map((p) => ({ ...p, totals: purchaseTotals(p.items, p.exchangeRate) }));
   const open = purchases.filter((p) => !p.stockedAt && p.stage !== 'cancelado');
   const today = todayISO();
 
@@ -103,7 +106,23 @@ export default async function PurchasesPage() {
                   </span>
                 </Cell>
                 <Cell label="Status">
-                  {p.stockedAt ? <Badge tone="emerald">No estoque</Badge> : <Badge color={p.statusColor}>{p.statusName}</Badge>}
+                  {p.stockedAt ? <Badge tone="emerald">No estoque</Badge> : (
+                    <PurchaseStatusButton id={p.id} number={p.number} status={p.status} statuses={statuses} />
+                  )}
+                </Cell>
+                <Cell label="Ações">
+                  <PurchaseActions
+                    id={p.id}
+                    number={p.number}
+                    cost={p.totals.cost}
+                    editable={isPurchaseEditable(p)}
+                    stocked={!!p.stockedAt}
+                    stock={!p.stockedAt && p.stage === 'recebido' ? {
+                      units: p.totals.units,
+                      withoutTax: p.items.filter((i) => i.importTax === 0).reduce((acc, i) => acc + i.quantity, 0),
+                      national: p.currency === 'BRL',
+                    } : undefined}
+                  />
                 </Cell>
               </ExpandableRow>
             );

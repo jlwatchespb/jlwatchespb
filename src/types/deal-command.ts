@@ -69,6 +69,8 @@ export interface CashMovementCommand {
   direction: FlowDirection;
   amount: number;
   method?: PaymentMethodType;
+  accountId?: string;
+  methodId?: string;
   notes?: string;
 }
 

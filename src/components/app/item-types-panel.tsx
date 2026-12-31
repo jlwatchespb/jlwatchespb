@@ -5,7 +5,8 @@ import { saveItemTypeAction, setItemTypeActiveAction } from '@/app/actions/item-
 import type { ItemType } from '@/lib/domain/item-types';
 import { addNames, addTyped, ItemFieldsEditor, OptionsField, type FieldDraft } from '@/components/app/item-fields-editor';
 import { DialogFooter, useDialog } from '@/components/ui/responsive-dialog';
-import { Button, ButtonLink } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
+import { RecordActions } from './record-actions';
 import { TextField } from '@/components/ui/form';
 import { Alert, Badge, Card } from '@/components/ui/layout';
 
@@ -109,15 +110,15 @@ function TypeForm({ initial, submitLabel, onSaved }: { initial?: ItemType; submi
 
 export function ItemTypeCard({ type }: { type: ItemType }) {
   return (
-    <Card>
-      <h3 className="font-semibold">
+    <Card className="relative">
+      <h3 className="font-semibold min-h-8 pr-11 wrap-anywhere">
         {type.name} {!type.active && <Badge>Desativado</Badge>}
       </h3>
       <p className="mt-1 text-sm text-slate-400">{type.fields.map((f) => f.label).join(', ') || 'Sem campos próprios'}</p>
       <p className="mt-1 text-sm text-slate-400">Custos: {type.costTypes.join(', ') || 'nenhum'}</p>
-      <ButtonLink variant="secondary" size="sm" className="mt-3" href={sheetOf(type.code)}>
-        Editar {type.name}
-      </ButtonLink>
+      <div className="absolute right-2 top-2">
+        <RecordActions kind="item_types" recordId={type.code} name={type.name} links={[{ label: 'Editar', href: sheetOf(type.code) }]} />
+      </div>
     </Card>
   );
 }

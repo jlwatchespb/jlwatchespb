@@ -35,8 +35,8 @@ const groups: { label: string; links: Destination[] }[] = [
       { href: '/app/clientes', label: 'Clientes', icon: Users },
       { href: '/app/estoque', label: 'Estoque', icon: Package },
       { href: '/app/compras', label: 'Compras', icon: Plane },
-      { href: '/app/negocios', label: 'Negócios', icon: Receipt },
-      { href: '/app/emprestimos', label: 'Empréstimos', icon: Landmark },
+      { href: '/app/vendas', label: 'Vendas', icon: Receipt },
+      { href: '/app/financeiro', label: 'Financeiro', icon: Landmark },
     ],
   },
   {

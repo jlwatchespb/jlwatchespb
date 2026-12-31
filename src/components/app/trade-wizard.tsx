@@ -6,12 +6,13 @@ import { useState } from 'react';
 import { createTradeAction } from '@/app/actions/deals';
 import type { CustomerOption, ItemOption } from '@/lib/domain/app-data';
 import { itemTypeOptions, type ItemType } from '@/lib/domain/item-types';
-import { PAYMENT_METHOD_OPTIONS } from '@/lib/domain/views';
+import { usePaymentFields } from './finance/payment-fields';
 import { checkInstallmentPlan, tradeDifference, TradeDirection } from '@/lib/domain/manual-plan';
-import { formatBRL, moneyInputValue, parseMoneyInput } from '@/lib/format';
+import { formatBRL, formatPhone, moneyInputValue, parseMoneyInput } from '@/lib/format';
 import { toCents } from '@/lib/finance/money';
-import type { PaymentMethod } from '@/types/domain';
-import { CustomerPicker, ItemPicker } from '@/components/app/pickers';
+import { SelectorField } from '@/components/app/selects/record-select';
+import { CustomerSelect } from '@/components/app/selects/customer-select';
+import { ProductSelect } from '@/components/app/selects/product-select';
 import { DoneScreen, InstallmentPlanner, newInstallmentDraft, WizardStep, describeSchedule } from '@/components/app/wizard';
 import { Alert, Card, Row } from '@/components/ui/layout';
 import { Choice, MoneyField, SelectField, TextField } from '@/components/ui/form';
@@ -31,7 +32,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
   const [inValue, setInValue] = useState('');
   const [who, setWho] = useState<TradeDirection | null>(null);
   const [now, setNow] = useState('');
-  const [method, setMethod] = useState<PaymentMethod>('pix');
+  const payment = usePaymentFields();
   const [plan, setPlan] = useState(newInstallmentDraft(today));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -70,7 +71,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
       tradeBalance: diff.balanceCents / 100,
       direction,
       immediateCash: nowCents > 0 ? nowCents / 100 : undefined,
-      immediatePaymentMethod: method,
+      immediatePaymentMethod: payment.method, accountId: payment.accountId, methodId: payment.methodId,
       installments: rest > 0 ? { count: planCount!, value: planValue!, firstDueDate: plan.firstDueDate } : undefined,
       idempotencyKey,
     });
@@ -113,7 +114,9 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
   if (step === 1) {
     return (
       <WizardStep summary={summary} step={1} total={TOTAL_STEPS} title="Com quem foi a troca?" onNext={() => setStep(2)} nextDisabled={!customer}>
-        <CustomerPicker customers={customers} selectedId={customer?.id ?? null} onSelect={(c) => { setCustomer(c); setStep(2); }} />
+        <SelectorField label="Cliente" placeholder="Selecionar cliente" required value={customer?.name} detail={formatPhone(customer?.phone)}>
+          {(close) => <CustomerSelect customers={customers} selected={customer} onSelect={(c) => { setCustomer(c); setStep(2); }} onClose={close} />}
+        </SelectorField>
       </WizardStep>
     );
   }
@@ -121,15 +124,20 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
   if (step === 2) {
     return (
       <WizardStep summary={summary} step={2} total={TOTAL_STEPS} title="O que você entregou?" onBack={() => setStep(1)} onNext={() => setStep(3)} nextDisabled={!itemOut || outCents <= 0}>
-        <ItemPicker
-          items={items}
-          allowUnstocked
-          selectedId={itemOut?.id ?? null}
-          onSelect={(i) => {
-            setItemOut(i);
-            if (!outValue && i.targetSalePrice) setOutValue(moneyInputValue(i.targetSalePrice));
-          }}
-        />
+        <SelectorField label="Mercadoria" placeholder="Selecionar mercadoria" required value={itemOut?.name} detail={itemOut?.detail}>
+          {(close) => (
+            <ProductSelect
+              items={items}
+              allowUnstocked
+              selected={itemOut}
+              onSelect={(i) => {
+                setItemOut(i);
+                if (!outValue && i.targetSalePrice) setOutValue(moneyInputValue(i.targetSalePrice));
+              }}
+              onClose={close}
+            />
+          )}
+        </SelectorField>
         {itemOut ? <MoneyField label={`Valor negociado de ${itemOut.name}`} required value={outValue} onChange={setOutValue} /> : null}
       </WizardStep>
     );
@@ -167,7 +175,7 @@ export function TradeWizard({ customers, items, types, today, initialCustomerId 
         {diff.balanceCents > 0 && !directionMismatch ? (
           <div className="space-y-3">
             <MoneyField label={direction === 'received' ? 'Quanto ele pagou agora?' : 'Quanto você pagou agora?'} value={now} onChange={setNow} hint="Deixe vazio se ficou tudo para depois" />
-            {nowCents > 0 ? <Choice label="Forma" value={method} onChange={setMethod} options={PAYMENT_METHOD_OPTIONS} columns={4} /> : null}
+            {nowCents > 0 ? payment.fields : null}
             {rest > 0 ? <InstallmentPlanner remainingCents={rest} draft={plan} onChange={setPlan} today={today} /> : null}
           </div>
         ) : null}

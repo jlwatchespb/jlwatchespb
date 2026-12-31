@@ -84,10 +84,10 @@ export function DebtCard({ debt, customerId }: { debt: DebtView; customerId: str
           </Link>
         ) : (
           <Link
-            href={`/app/negocios`}
+            href="/app/vendas"
             className="inline-flex min-h-12 items-center justify-center rounded-2xl border border-white/10 bg-white/6 px-4 text-base font-semibold text-slate-100 hover:bg-white/10"
           >
-            Ver negócios
+            Ver vendas
           </Link>
         )}
       </div>

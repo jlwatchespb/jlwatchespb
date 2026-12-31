@@ -20,6 +20,8 @@ export interface CreateSaleInput {
   newItem?: UnstockedItem;
   totalValue: number;
   paymentMethod?: PaymentMethod;
+  accountId?: string;
+  methodId?: string;
   /** Valor recebido no ato (entrada ou pagamento à vista). */
   cashInflow?: number;
   /** "Deu uma mercadoria" como parte do pagamento: entra no estoque pelo valor negociado. */
@@ -55,6 +57,8 @@ export interface CreateTradeInput {
   tradeBalance: number;
   direction: 'received' | 'paid' | 'even';
   immediatePaymentMethod?: PaymentMethod;
+  accountId?: string;
+  methodId?: string;
   immediateCash?: number;
   installments?: {
     count: number;
@@ -117,7 +121,7 @@ export function buildManualSaleCommand(input: CreateSaleInput): ManualBuildResul
     cmd.itemsIn.push({ description: input.itemIn.name.trim(), negotiatedValue: input.itemIn.evaluatedValue, direction: 'IN' });
   }
   if (input.cashInflow && input.cashInflow > 0) {
-    cmd.cashIn.push({ amount: input.cashInflow, method: method(input.paymentMethod), direction: 'IN' });
+    cmd.cashIn.push({ amount: input.cashInflow, accountId: input.accountId, methodId: input.methodId, method: method(input.paymentMethod), direction: 'IN' });
   }
   if (input.receivable && input.receivable.totalAmount > 0) {
     const r = input.receivable;
@@ -155,7 +159,7 @@ export function buildManualTradeCommand(input: CreateTradeInput): ManualBuildRes
   const immediate = Math.min(input.immediateCash ?? 0, balance);
   const remaining = toCents(balance) - toCents(immediate);
   if (immediate > 0) {
-    const movement = { amount: immediate, method: method(input.immediatePaymentMethod), direction: input.direction === 'received' ? ('IN' as const) : ('OUT' as const) };
+    const movement = { amount: immediate, accountId: input.accountId, methodId: input.methodId, method: method(input.immediatePaymentMethod), direction: input.direction === 'received' ? ('IN' as const) : ('OUT' as const) };
     if (input.direction === 'received') cmd.cashIn.push(movement);
     else cmd.cashOut.push(movement);
   }

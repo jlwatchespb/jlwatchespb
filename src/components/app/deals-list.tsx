@@ -1,5 +1,6 @@
 'use client';
 import { Records, RecordLink, Cell } from '@/components/ui/records';
+import { RecordActions } from './record-actions';
 import { useState } from 'react';
 import type { DealCardView } from '@/lib/domain/app-data';
 import { formatBRL, formatShortDate, matchesSearch } from '@/lib/format';
@@ -20,18 +21,18 @@ export function DealsList({ deals }: { deals: DealCardView[] }) {
     <div className="space-y-4">
       <div className="list-tools">
         <div>
-          <label htmlFor="buscar-negocio" className="sr-only">
-            Buscar negócio
+          <label htmlFor="buscar-venda" className="sr-only">
+            Buscar venda
           </label>
           <input
-            id="buscar-negocio"
+            id="buscar-venda"
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar por cliente ou mercadoria"
             className="min-h-12 w-full rounded-xl border border-white/10 bg-slate-900/80 px-4 text-base text-white placeholder-slate-500 focus:border-emerald-400"
           />
-          <div role="tablist" aria-label="Tipo de negócio" className="flex gap-2 overflow-x-auto pb-1">
+          <div role="tablist" aria-label="Tipo de operação" className="flex gap-2 overflow-x-auto pb-1">
             {filters.map((f) => (
               <button
                 key={f}
@@ -48,13 +49,13 @@ export function DealsList({ deals }: { deals: DealCardView[] }) {
         </div>
       </div>
       {visible.length === 0 ? (
-        <p className="py-6 text-center text-base text-slate-400">{query ? 'Nenhum negócio para esta busca.' : 'Nenhum negócio neste filtro.'}</p>
+        <p className="py-6 text-center text-base text-slate-400">{query ? 'Nenhum resultado para esta busca.' : 'Nenhum registro neste filtro.'}</p>
       ) : (
-        <Records label="Lista de negócios" columns={['Negócio', 'Data', 'Tipo', 'Cliente', 'Total', 'Movimentos']}>
+        <Records label="Lista de vendas" columns={['Mercadoria', 'Data', 'Tipo', 'Cliente', 'Total', 'Movimentos', 'Ações']}>
           {visible.map((d) => (
             <tr key={d.id}>
-              <Cell label="Negócio">
-                <RecordLink href={`/app/negocios/${d.id}`}>{d.title}</RecordLink>
+              <Cell label="Mercadoria">
+                <RecordLink href={`/app/vendas/${d.id}`}>{d.title}</RecordLink>
               </Cell>
               <Cell label="Data">{formatShortDate(d.date)}</Cell>
               <Cell label="Tipo">
@@ -69,6 +70,15 @@ export function DealsList({ deals }: { deals: DealCardView[] }) {
                   {d.paid > 0 && <p>{formatBRL(d.paid)} pago</p>}
                   {d.toPay > 0 && <p className="text-rose-300">{formatBRL(d.toPay)} a pagar</p>}
                 </div>
+              </Cell>
+              <Cell label="Ações">
+                <RecordActions
+                  kind="deals"
+                  recordId={d.id}
+                  name={`${d.title} · ${d.customerName} · ${formatBRL(d.totalValue)}`}
+                  blocked={d.toReceive > 0 || d.toPay > 0 ? 'Há saldo em aberto. Quite o saldo antes de excluir da lista.' : undefined}
+                  links={[{ label: `Editar ${d.typeLabel.toLocaleLowerCase('pt-BR')}`, href: `/app/vendas/${d.id}/editar` }]}
+                />
               </Cell>
             </tr>
           ))}

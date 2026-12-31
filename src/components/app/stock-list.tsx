@@ -1,5 +1,6 @@
 'use client';
 import { Records, RecordLink, Cell } from '@/components/ui/records';
+import { RecordActions } from './record-actions';
 import { useState } from 'react';
 import { Package, Search } from 'lucide-react';
 import type { StockItemView } from '@/lib/domain/app-data';
@@ -107,11 +108,21 @@ export function StockList({ items, initialFilter = 'disponiveis' }: { items: Sto
                 <strong>{i.targetSalePrice !== null ? formatBRL(i.targetSalePrice) : '—'}</strong>
               </Cell>
               <Cell label="Ações">
-                {i.status === 'disponivel' ? (
-                  <a href={`/app/vendas/nova?item=${i.id}`}>Vender</a>
-                ) : i.status === 'reservado' ? (
-                  <a href={`/app/estoque/${i.id}`}>Liberar reserva</a>
-                ) : null}
+                <RecordActions
+                  kind="items"
+                  recordId={i.id}
+                  name={i.identifier ? `${i.name} · ${i.identifier}` : i.name}
+                  blocked={i.linkedToPurchase ? 'Esta mercadoria está vinculada a um pedido de compra.' :
+                    i.status === 'vendido' || i.receivedInTrade ? 'Esta mercadoria faz parte de um negócio e não pode ser excluída.' : undefined}
+                  links={[
+                    { label: ['disponivel', 'reservado', 'em_preparacao'].includes(i.status) ? 'Editar mercadoria' : 'Ver mercadoria', href: `/app/estoque/${i.id}` },
+                    ...(i.status === 'disponivel' ? [{ label: 'Vender', href: `/app/vendas/nova?item=${i.id}` }] : []),
+                    ...(i.status === 'reservado' ? [{ label: 'Liberar reserva', href: `/app/estoque/${i.id}?liberar=1` }] : []),
+                    { label: 'Imagens', href: `/app/estoque/${i.id}?aba=imagens` },
+                    { label: 'Custos', href: `/app/estoque/${i.id}?aba=custos` },
+                    { label: 'Ver histórico', href: `/app/estoque/${i.id}?aba=historico` },
+                  ]}
+                />
               </Cell>
             </tr>
           ))}

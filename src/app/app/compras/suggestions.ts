@@ -6,6 +6,5 @@ export function purchaseSuggestions(purchases: Purchase[]): PurchaseSuggestions 
   const unique = (values: Array<string | null>) => [...new Set(values.filter((v): v is string => !!v))].slice(0, 20);
   return {
     methods: unique(purchases.map((p) => p.shippingMethod)),
-    payers: unique(purchases.flatMap((p) => p.items.flatMap((i) => i.payers.map((x) => x.name)))),
   };
 }

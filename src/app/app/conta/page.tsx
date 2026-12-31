@@ -54,7 +54,7 @@ export default async function AccountPage() {
         <section>
           <SectionTitle>Dados da loja</SectionTitle>
           <Card>
-            <p className="mb-4 text-sm text-slate-400">Aparecem como credor nos contratos de empréstimo e valem para todos os usuários.</p>
+            <p className="mb-4 text-sm text-slate-400">Esses dados identificam a loja para todos os usuários.</p>
             <Row label="Loja" value={store.name} />
             <ButtonLink href="/app/conta/loja" variant="secondary">
               Editar dados da loja

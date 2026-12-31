@@ -7,11 +7,11 @@ import { useDialog } from '@/components/ui/responsive-dialog';
 import { RotateCcw } from 'lucide-react';
 import { receivePaymentAction, undoSettlementAction } from '@/app/actions/payments';
 import type { CustomerOption, DebtView } from '@/lib/domain/app-data';
-import { PAYMENT_METHOD_OPTIONS } from '@/lib/domain/views';
+import { usePaymentFields } from './finance/payment-fields';
 import { formatBRL, formatShortDate, moneyInputValue, parseMoneyInput } from '@/lib/format';
 import { toCents } from '@/lib/finance/money';
-import type { PaymentMethod } from '@/types/domain';
-import { CustomerPicker } from '@/components/app/pickers';
+import { SelectorField } from '@/components/app/selects/record-select';
+import { CustomerSelect } from '@/components/app/selects/customer-select';
 import { WizardStep } from '@/components/app/wizard';
 import { Alert, Card, EmptyState, Row } from '@/components/ui/layout';
 import { Button, ButtonLink } from '@/components/ui/button';
@@ -37,7 +37,7 @@ export function ReceiveFlow({
   const [debt, setDebt] = useState<DebtView | null>(preselected);
   const [target, setTarget] = useState<string>(preselected?.nextInstallment?.id ?? OLDEST);
   const [amount, setAmount] = useState(moneyInputValue(preselected?.nextInstallment?.balance ?? undefined));
-  const [method, setMethod] = useState<PaymentMethod>('pix');
+  const payment = usePaymentFields();
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ settlementId: string; message: string } | null>(null);
   const [undone, setUndone] = useState<string | null>(null);
@@ -47,14 +47,18 @@ export function ReceiveFlow({
     const owing = customers.filter((c) => c.owes > 0);
     if (owing.length === 0) {
       return (
-        <EmptyState title="Ninguém está devendo." text="Quando você vender parcelado ou emprestar, as dívidas aparecem aqui.">
+        <EmptyState title="Ninguém está devendo." text="Quando você vender parcelado, as dívidas aparecem aqui.">
           <ButtonLink href="/app">Voltar ao início</ButtonLink>
         </EmptyState>
       );
     }
     return (
       <WizardStep step={1} total={3} title="Quem pagou?">
-        <CustomerPicker customers={owing} selectedId={null} allowCreate={false} onSelect={(c) => dialog.navigate(`/app/receber?cliente=${c.id}`, true)} />
+        <SelectorField label="Cliente" placeholder="Selecionar cliente" required>
+          {(close) => (
+            <CustomerSelect customers={owing} allowCreate={false} onSelect={(c) => dialog.navigate(`/app/receber?cliente=${c.id}`, true)} onClose={close} />
+          )}
+        </SelectorField>
       </WizardStep>
     );
   }
@@ -152,7 +156,7 @@ export function ReceiveFlow({
     if (problem) return;
     setError(null);
     startTransition(async () => {
-      const res = await receivePaymentAction({ receivableId: debt.receivableId, installmentId: chosen?.id, amount: cents / 100, paymentMethod: method });
+      const res = await receivePaymentAction({ receivableId: debt.receivableId, installmentId: chosen?.id, amount: cents / 100, paymentMethod: payment.method, accountId: payment.accountId, methodId: payment.methodId });
       if (!res.ok) {
         setError(res.error);
         return;
@@ -212,7 +216,7 @@ export function ReceiveFlow({
       ) : null}
       {problem && cents > 0 ? <p className="text-base text-rose-300">{problem}</p> : null}
 
-      <Choice label="Forma" value={method} onChange={setMethod} options={PAYMENT_METHOD_OPTIONS} columns={4} />
+      {payment.fields}
       {error ? <Alert>{error}</Alert> : null}
     </WizardStep>
   );

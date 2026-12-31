@@ -8,7 +8,8 @@ import { linkProvisionalCustomerAction } from '@/app/actions/customers';
 import { confirmProvisionalItemAction, linkProvisionalItemAction, resolveItemCostAction } from '@/app/actions/items';
 import type { CustomerOption, ItemOption } from '@/lib/domain/app-data';
 import { formatBRL, parseMoneyInput } from '@/lib/format';
-import { CustomerPicker, ItemPicker } from '@/components/app/pickers';
+import { CustomerSelect } from '@/components/app/selects/customer-select';
+import { ProductSelect } from '@/components/app/selects/product-select';
 import { Alert } from '@/components/ui/layout';
 import { Button, ButtonLink } from '@/components/ui/button';
 import { MoneyField, TextField } from '@/components/ui/form';
@@ -25,9 +26,9 @@ function Frame({ title, text, children }: { title: string; text: string; childre
   );
 }
 
-export function ProvisionalCustomerPanel({ customer, candidates, summary }: { customer: { id: string; name: string }; candidates: CustomerOption[]; summary: { deals: number; receivable: number; loans: number } }) {
+export function ProvisionalCustomerPanel({ customer, candidates, summary }: { customer: { id: string; name: string }; candidates: CustomerOption[]; summary: { deals: number; receivable: number } }) {
   const dialog = useDialog();
-  const [linking, setLinking] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const [target, setTarget] = useState<CustomerOption | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -44,21 +45,21 @@ export function ProvisionalCustomerPanel({ customer, candidates, summary }: { cu
 
   return (
     <Frame title="Cliente avulso" text="Vincule a um cliente que já existe ou transforme em cadastro.">
-      {!linking ? (
+      {!target ? (
         <div className="grid gap-2 sm:grid-cols-2">
-          <Button variant="secondary" onClick={() => setLinking(true)} disabled={others.length === 0}>
+          <Button variant="secondary" aria-haspopup="dialog" onClick={() => setSelecting(true)} disabled={others.length === 0}>
             <Link2 className="h-5 w-5" aria-hidden /> Vincular a um cliente
           </Button>
           <ButtonLink href={`/app/clientes/${customer.id}/editar?confirmar=1`} variant="secondary">
             <UserCheck className="h-5 w-5" aria-hidden /> Transformar em cliente
           </ButtonLink>
         </div>
-      ) : target ? (
+      ) : (
         <div className="space-y-3">
           <p className="text-base text-white">
             Passar tudo de <strong>{customer.name}</strong> para <strong>{target.name}</strong>? O avulso deixa de existir.
           </p>
-          <p className="text-sm text-amber-100">Este cliente possui {summary.deals} {summary.deals === 1 ? 'negócio' : 'negócios'}, {formatBRL(summary.receivable)} a receber e {summary.loans} {summary.loans === 1 ? 'empréstimo' : 'empréstimos'}.</p>
+          <p className="text-sm text-amber-100">Este cliente possui {summary.deals} {summary.deals === 1 ? 'venda' : 'vendas'}, {formatBRL(summary.receivable)} a receber.</p>
           {error ? <Alert>{error}</Alert> : null}
           <div className="grid grid-cols-2 gap-2">
             <Button variant="ghost" onClick={() => setTarget(null)}>
@@ -69,21 +70,16 @@ export function ProvisionalCustomerPanel({ customer, candidates, summary }: { cu
             </Button>
           </div>
         </div>
-      ) : (
-        <div className="space-y-3">
-          <CustomerPicker customers={others} selectedId={null} allowCreate={false} onSelect={setTarget} emptyText="Nenhum outro cliente cadastrado." />
-          <Button variant="ghost" className="w-full" onClick={() => setLinking(false)}>
-            Cancelar
-          </Button>
-        </div>
       )}
+      {selecting ? <CustomerSelect customers={others} allowCreate={false} empty="Nenhum outro cliente cadastrado." onSelect={setTarget} onClose={() => setSelecting(false)} /> : null}
     </Frame>
   );
 }
 
 export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name: string }; stock: ItemOption[] }) {
   const dialog = useDialog();
-  const [mode, setMode] = useState<'menu' | 'link' | 'confirm'>('menu');
+  const [mode, setMode] = useState<'menu' | 'confirm'>('menu');
+  const [selecting, setSelecting] = useState(false);
   const [target, setTarget] = useState<ItemOption | null>(null);
   const [name, setName] = useState(item.name);
   const [error, setError] = useState<string | null>(null);
@@ -109,39 +105,30 @@ export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name
 
   return (
     <Frame title="Mercadoria avulsa" text="Vendida sem estar no estoque. Se ela estava cadastrada com outro nome, vincule; senão, confirme o cadastro.">
-      {mode === 'menu' ? (
+      {target ? (
+        <div className="space-y-3">
+          <p className="text-base text-white">
+            A venda passa a ser de <strong>{target.name}</strong> (custo {formatBRL(target.totalCost)}) e o lucro é recalculado.
+          </p>
+          {error ? <Alert>{error}</Alert> : null}
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="ghost" onClick={() => setTarget(null)}>
+              Voltar
+            </Button>
+            <Button onClick={link} loading={pending}>
+              Vincular
+            </Button>
+          </div>
+        </div>
+      ) : mode === 'menu' ? (
         <div className="grid gap-2 sm:grid-cols-2">
-          <Button variant="secondary" onClick={() => setMode('link')} disabled={stock.length === 0}>
+          <Button variant="secondary" aria-haspopup="dialog" onClick={() => setSelecting(true)} disabled={stock.length === 0}>
             <Link2 className="h-5 w-5" aria-hidden /> É uma do estoque
           </Button>
           <Button variant="secondary" onClick={() => setMode('confirm')}>
             <UserCheck className="h-5 w-5" aria-hidden /> Confirmar mercadoria
           </Button>
         </div>
-      ) : mode === 'link' ? (
-        target ? (
-          <div className="space-y-3">
-            <p className="text-base text-white">
-              A venda passa a ser de <strong>{target.name}</strong> (custo {formatBRL(target.totalCost)}) e o lucro é recalculado.
-            </p>
-            {error ? <Alert>{error}</Alert> : null}
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="ghost" onClick={() => setTarget(null)}>
-                Voltar
-              </Button>
-              <Button onClick={link} loading={pending}>
-                Vincular
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <ItemPicker items={stock} selectedId={null} allowCreate={false} onSelect={setTarget} />
-            <Button variant="ghost" className="w-full" onClick={() => setMode('menu')}>
-              Cancelar
-            </Button>
-          </div>
-        )
       ) : (
         <div className="space-y-3">
           <TextField label="Nome da mercadoria" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
@@ -156,6 +143,7 @@ export function ProvisionalItemPanel({ item, stock }: { item: { id: string; name
           </div>
         </div>
       )}
+      {selecting ? <ProductSelect items={stock} onSelect={setTarget} onClose={() => setSelecting(false)} /> : null}
     </Frame>
   );
 }

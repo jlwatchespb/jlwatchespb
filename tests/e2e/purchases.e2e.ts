@@ -19,7 +19,7 @@ let id = '';
 
 const line = (over: Partial<PurchaseLine> = {}): PurchaseLine => ({
   itemType: 'relogio', brand: 'Seiko', model: 'SBTR021 Crono', color: 'Couro preto', quantity: 1, declaredValue: 4220, unitValue: 24035, servicePercent: null, serviceValue: 2500,
-  freightValue: 1370, importTax: 149.84, targetSalePrice: 2500, payers: [{ name: 'Sócio', percent: 100 }], ...over,
+  freightValue: 1370, importTax: 149.84, targetSalePrice: 2500, ...over,
 });
 const order = (items: PurchaseLine[]): PurchaseInput => ({
   orderedOn: '2026-11-30', expectedOn: '2027-01-01', originCountry: 'Japão', origin: 'RukaEnvia', shippingMethod: 'Air Packet', currency: 'JPY', exchangeRate: 0.035, notes: null, items,
@@ -34,7 +34,6 @@ test('pedido guarda várias mercadorias; o colega lê os mesmos dados e os núme
   id = res.ok ? res.purchaseId : '';
   const saved = (await getPurchase(bia.client, id))!;
   assert.deepStrictEqual([saved.status, saved.items.length, saved.items[1].serviceValue, saved.items[1].servicePercent, saved.items[0].declaredValue], ['pedido', 2, 3135, 15, 4220]);
-  assert.deepStrictEqual(saved.items[0].payers, [{ name: 'Sócio', percent: 100 }]);
 
   const both = await Promise.all([savePurchase(ana.client, order([line()])), savePurchase(bia.client, order([line()]))]);
   assert.ok(both.every((r) => r.ok), 'dois pedidos ao mesmo tempo');
@@ -147,8 +146,6 @@ test('banco recusa dados ruins mesmo sem passar pela tela, sem deixar pedido pel
     { ...base, currency: 'iene', items: [good] }, { ...base, currency: 'BRL', items: [good] }, { ...base, origin_country: ' ', items: [good] },
     { ...base, items: [{ ...good, item_type: 'inventado' }] }, { ...base, items: [{ ...good, item_type: null }] },
     { ...base, items: [good, { ...good, model: ' ' }] }, { ...base, items: [{ ...good, unit_value: -1 }] }, { ...base, items: [{ ...good, quantity: 0 }] },
-    { ...base, items: [{ ...good, payers: [{ name: 'A', percent: 60 }] }] }, { ...base, items: [{ ...good, payers: [{ name: '', percent: 100 }] }] },
-    { ...base, items: [{ ...good, payers: [{ name: 'A', percent: 150 }, { name: 'B', percent: -50 }] }] }, { ...base, items: [{ ...good, payers: { a: 1 } }] },
   ]) assert.ok((await ana.client.rpc('save_purchase', { p_payload: payload })).error, JSON.stringify(payload));
   assert.ok((await ana.client.rpc('set_purchase_status', { p_purchase_id: id, p_status: 'inventado' })).error);
   assert.strictEqual((await listPurchases(ana.client)).length, before);

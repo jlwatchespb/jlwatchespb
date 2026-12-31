@@ -5,7 +5,8 @@ import { Check } from 'lucide-react';
 import { savePurchaseStatusAction, setPurchaseStatusActiveAction } from '@/app/actions/purchase-statuses';
 import { PURCHASE_STAGES, STATUS_COLORS, type PurchaseStage, type PurchaseStatus } from '@/lib/domain/purchase-statuses';
 import { DialogFooter, useDialog } from '@/components/ui/responsive-dialog';
-import { Button, ButtonLink } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
+import { RecordActions } from './record-actions';
 import { Choice, TextField } from '@/components/ui/form';
 import { Alert, Badge, Card } from '@/components/ui/layout';
 
@@ -45,17 +46,17 @@ function ColorChoice({ value, onChange }: { value: string; onChange: (color: str
 
 export function PurchaseStatusCard({ status, first }: { status: PurchaseStatus; first: boolean }) {
   return (
-    <Card>
-      <h3 className="flex flex-wrap items-center gap-2">
+    <Card className="relative">
+      <h3 className="flex flex-wrap items-center gap-2 min-h-8 pr-11 wrap-anywhere">
         <Badge color={status.color}>{status.name}</Badge> {!status.active && <Badge>Desativado</Badge>}
       </h3>
       <p className="mt-2 text-sm text-slate-400">
         {PURCHASE_STAGES.find((s) => s.value === status.stage)?.description}
         {first ? ' · todo pedido novo começa aqui' : ''}
       </p>
-      <ButtonLink variant="secondary" size="sm" className="mt-3" href={sheetOf(status.code)}>
-        Editar {status.name}
-      </ButtonLink>
+      <div className="absolute right-2 top-2">
+        <RecordActions kind="purchase_statuses" recordId={status.code} name={status.name} links={[{ label: 'Editar', href: sheetOf(status.code) }]} />
+      </div>
     </Card>
   );
 }
